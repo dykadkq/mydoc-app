@@ -2,71 +2,83 @@ import 'package:material_ui/material_ui.dart';
 
 /// Design tokens: light grey and white surfaces, turquoise primary,
 /// soft coral and emerald accents, dark graphite text, Manrope.
+/// Colors of the app. Surfaces, text and tints follow the light or dark theme; the brand turquoise,
+/// coral and emerald stay the same in both.
 class Brand {
+  static bool _dark = false;
+  static bool get isDark => _dark;
+
+  /// Set by the app root right before every screen rebuilds (system setting or the user's choice).
+  static void useDark(bool dark) => _dark = dark;
+
+  static Color _pick(int light, int dark) => Color(_dark ? dark : light);
+
   // Surfaces
-  static const bg = Color(0xFFF4F6F8);
-  static const surface = Colors.white;
-  static const surfaceAlt = Color(0xFFEDF1F4);
-  static const line = Color(0xFFE4E9ED);
+  static Color get bg => _pick(0xFFF4F6F8, 0xFF0F1517);
+  static Color get surface => _pick(0xFFFFFFFF, 0xFF182125);
+  static Color get surfaceAlt => _pick(0xFFEDF1F4, 0xFF222D32);
+  static Color get line => _pick(0xFFE4E9ED, 0xFF2C383E);
 
   // Text
-  static const graphite = Color(0xFF1F2A33);
-  static const slate = Color(0xFF5E6B75);
-  static const mist = Color(0xFF97A3AC);
+  static Color get graphite => _pick(0xFF1F2A33, 0xFFE6ECEE);
+  static Color get slate => _pick(0xFF5E6B75, 0xFF9DABB2);
+  static Color get mist => _pick(0xFF97A3AC, 0xFF6E7D85);
+
+  /// Dark in both themes: text on white pills and badges.
+  static const ink = Color(0xFF1F2A33);
+
+  /// Dark fill in both themes: the bottom navigation bar, snack bars.
+  static Color get night => _pick(0xFF1F2A33, 0xFF2B3A42);
 
   // Primary
   static const turquoise = Color(0xFF0E9F9A);
-  static const turquoiseInk = Color(0xFF0A7E7A);
-  static const turquoiseTint = Color(0xFFE2F4F2);
+  static Color get turquoiseInk => _pick(0xFF0A7E7A, 0xFF56CFC8);
+  static Color get turquoiseTint => _pick(0xFFE2F4F2, 0xFF133432);
+
+  /// Deep turquoise in both themes: text on white buttons.
+  static const turquoiseDeep = Color(0xFF0A7E7A);
 
   // Accents
   static const coral = Color(0xFFFF8A73);
-  static const coralInk = Color(0xFFC24E39);
-  static const coralTint = Color(0xFFFFECE7);
+  static Color get coralInk => _pick(0xFFC24E39, 0xFFFF9C88);
+  static Color get coralTint => _pick(0xFFFFECE7, 0xFF3B2420);
   static const emerald = Color(0xFF13A06B);
-  static const emeraldInk = Color(0xFF0D7A51);
-  static const emeraldTint = Color(0xFFE3F5EC);
-  static const amberInk = Color(0xFF94650A);
-  static const amberTint = Color(0xFFFFF3D9);
+  static Color get emeraldInk => _pick(0xFF0D7A51, 0xFF52D19C);
+  static Color get emeraldTint => _pick(0xFFE3F5EC, 0xFF11301F);
+  static Color get amberInk => _pick(0xFF94650A, 0xFFF0C35C);
+  static Color get amberTint => _pick(0xFFFFF3D9, 0xFF35290F);
   static const red = Color(0xFFD64545);
-
-  // Older names still used in a few places.
-  static const navy = graphite;
-  static const navySoft = turquoiseInk;
-  static const rose = coral;
-  static const roseSoft = turquoiseTint;
-  static const muted = slate;
-  static const green = emerald;
-  static const amber = amberInk;
 }
 
 const _font = 'Manrope';
 
-TextStyle _t(double size, FontWeight w, {Color color = Brand.graphite, double? height, double? spacing}) =>
-    TextStyle(fontFamily: _font, fontSize: size, fontWeight: w, color: color, height: height, letterSpacing: spacing);
+TextStyle _t(double size, FontWeight w, {Color? color, double? height, double? spacing}) =>
+    TextStyle(fontFamily: _font, fontSize: size, fontWeight: w, color: color ?? Brand.graphite, height: height, letterSpacing: spacing);
 
 /// Shared text styles.
 class T {
-  static final display = _t(32, FontWeight.w800, height: 1.12, spacing: -0.6);
-  static final title = _t(24, FontWeight.w800, height: 1.2, spacing: -0.3);
-  static final heading = _t(18, FontWeight.w800, spacing: -0.2);
-  static final body = _t(15, FontWeight.w500, height: 1.4);
-  static final bodyStrong = _t(15.5, FontWeight.w700);
-  static final caption = _t(13, FontWeight.w500, color: Brand.slate);
-  static final small = _t(12, FontWeight.w600, color: Brand.slate);
+  static TextStyle get display => _t(32, FontWeight.w800, height: 1.12, spacing: -0.6);
+  static TextStyle get title => _t(24, FontWeight.w800, height: 1.2, spacing: -0.3);
+  static TextStyle get heading => _t(18, FontWeight.w800, spacing: -0.2);
+  static TextStyle get body => _t(15, FontWeight.w500, height: 1.4);
+  static TextStyle get bodyStrong => _t(15.5, FontWeight.w700);
+  static TextStyle get caption => _t(13, FontWeight.w500, color: Brand.slate);
+  static TextStyle get small => _t(12, FontWeight.w600, color: Brand.slate);
 }
 
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: Brand.turquoise,
+    brightness: Brand.isDark ? Brightness.dark : Brightness.light,
     primary: Brand.turquoise,
     onPrimary: Colors.white,
     secondary: Brand.coral,
-    surface: Colors.white,
+    surface: Brand.surface,
     onSurface: Brand.graphite,
     error: Brand.red,
   );
-  final base = ThemeData(useMaterial3: true, colorScheme: scheme, fontFamily: _font);
+  // One look on both platforms: iPhone-style page transitions, back arrows and scrolling on Android too.
+  final base = ThemeData(useMaterial3: true, colorScheme: scheme, fontFamily: _font, platform: TargetPlatform.iOS);
   final pill = const StadiumBorder();
   return base.copyWith(
     scaffoldBackgroundColor: Brand.bg,
@@ -80,7 +92,7 @@ ThemeData buildTheme() {
       titleTextStyle: _t(20, FontWeight.w800),
     ),
     cardTheme: CardThemeData(
-      color: Colors.white,
+      color: Brand.surface,
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
@@ -115,7 +127,7 @@ ThemeData buildTheme() {
         foregroundColor: Brand.graphite,
         minimumSize: const Size.fromHeight(52),
         shape: pill,
-        side: const BorderSide(color: Brand.line, width: 1.2),
+        side: BorderSide(color: Brand.line, width: 1.2),
         textStyle: _t(15.5, FontWeight.w700),
       ),
     ),
@@ -123,7 +135,7 @@ ThemeData buildTheme() {
       style: TextButton.styleFrom(foregroundColor: Brand.turquoiseInk, textStyle: _t(15, FontWeight.w700)),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: Colors.white,
+      backgroundColor: Brand.surface,
       selectedColor: Brand.turquoise,
       disabledColor: Brand.surfaceAlt,
       labelStyle: _t(14, FontWeight.w700),
@@ -137,9 +149,9 @@ ThemeData buildTheme() {
       style: SegmentedButton.styleFrom(
         backgroundColor: Brand.surfaceAlt,
         foregroundColor: Brand.slate,
-        selectedBackgroundColor: Colors.white,
+        selectedBackgroundColor: Brand.surface,
         selectedForegroundColor: Brand.graphite,
-        side: const BorderSide(color: Brand.surfaceAlt, width: 3),
+        side: BorderSide(color: Brand.surfaceAlt, width: 3),
         shape: pill,
         textStyle: _t(14.5, FontWeight.w700),
       ),
@@ -152,18 +164,18 @@ ThemeData buildTheme() {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: Brand.graphite,
+      backgroundColor: Brand.night,
       contentTextStyle: _t(14.5, FontWeight.w600, color: Colors.white),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
-    dividerTheme: const DividerThemeData(color: Brand.line, space: 1, thickness: 1),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Colors.white,
+    dividerTheme: DividerThemeData(color: Brand.line, space: 1, thickness: 1),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: Brand.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: Colors.white,
+      backgroundColor: Brand.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
       titleTextStyle: _t(20, FontWeight.w800),

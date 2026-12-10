@@ -16,7 +16,7 @@ class WelcomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Brand.surface,
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -130,7 +130,7 @@ class _CollageState extends State<_Collage> with SingleTickerProviderStateMixin 
           circle(big, Brand.turquoise, Icons.medical_services_rounded, Colors.white, w - big + unit * 0.06, top),
           circle(unit * 0.36, Brand.coralTint, Icons.favorite_rounded, Brand.coral, w * 0.04, top + unit * 0.1),
           circle(unit * 0.26, Brand.emeraldTint, Icons.event_available_rounded, Brand.emeraldInk, w * 0.16, top + unit * 0.5),
-          circle(unit * 0.17, Brand.graphite, Icons.add_rounded, Colors.white, w - big - unit * 0.02, top + big * 0.78),
+          circle(unit * 0.17, Brand.night, Icons.add_rounded, Colors.white, w - big - unit * 0.02, top + big * 0.78),
           circle(unit * 0.07, Brand.coral, null, Brand.coral, w * 0.5, top - unit * 0.04),
           circle(unit * 0.05, Brand.turquoise, null, Brand.turquoise, w * 0.06, top + unit * 0.02),
         ],

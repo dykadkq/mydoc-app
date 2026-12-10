@@ -110,7 +110,7 @@ class _PatientCardScreenState extends State<PatientCardScreen> {
                         const SizedBox(height: 14),
                         FilledButton.icon(
                           onPressed: () => _writeProtocol(card),
-                          style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Brand.turquoiseInk, minimumSize: const Size.fromHeight(50)),
+                          style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Brand.turquoiseDeep, minimumSize: const Size.fromHeight(50)),
                           icon: Icon(hasProtocol ? Icons.edit_note_rounded : Icons.note_add_outlined),
                           label: Text(hasProtocol ? 'Обновить протокол' : 'Заполнить протокол'),
                         ),

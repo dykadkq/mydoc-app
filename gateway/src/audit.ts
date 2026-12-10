@@ -1,0 +1,72 @@
+/**
+ * Who did what with patient data: signed in, opened a patient card, saved a protocol, booked, moved or
+ * cancelled a visit. Rows are only added. Clinic owners read their clinics' events, with patient numbers
+ * instead of names. Table: gateway/sql/schema.sql → public.audit_log.
+ */
+
+import { Postgrest } from './supabase.ts';
+import type { SupabaseCreds } from './supabase.ts';
+
+export type AuditAction =
+  | 'login'
+  | 'login_locked'
+  | 'card_opened'
+  | 'protocol_saved'
+  | 'appointment_booked'
+  | 'appointment_cancelled'
+  | 'appointment_moved';
+
+export type AuditEvent = {
+  /** ISO time; the gateway passes its own clock. */
+  at: string;
+  action: AuditAction;
+  actor_role: string;
+  actor_phone: string;
+  actor_name: string;
+  clinic_id: string | null;
+  patient_id: number | null;
+  details: Record<string, unknown>;
+};
+
+export type AuditRow = AuditEvent & { id: number };
+
+export interface AuditLog {
+  add(e: AuditEvent): Promise<void>;
+  /** Events of a clinic between two ISO times, newest first. */
+  byClinic(clinicId: string, fromIso: string, toIso: string, limit?: number): Promise<AuditRow[]>;
+}
+
+export class MemoryAudit implements AuditLog {
+  rows: AuditRow[] = [];
+  private id = 0;
+
+  async add(e: AuditEvent) {
+    this.rows.push({ ...e, details: { ...e.details }, id: ++this.id });
+  }
+  async byClinic(clinicId: string, fromIso: string, toIso: string, limit = 200) {
+    return this.rows
+      .filter((r) => r.clinic_id === clinicId && r.at >= fromIso && r.at < toIso)
+      .sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id)
+      .slice(0, limit)
+      .map((r) => ({ ...r }));
+  }
+}
+
+export class SupabaseAudit implements AuditLog {
+  private db: Postgrest;
+
+  constructor(creds: SupabaseCreds, fetchImpl?: typeof fetch) {
+    this.db = new Postgrest(creds, fetchImpl);
+  }
+
+  async add(e: AuditEvent) {
+    await this.db.call('POST', '/audit_log', e, 'return=minimal');
+  }
+  async byClinic(clinicId: string, fromIso: string, toIso: string, limit = 200) {
+    return (await this.db.call(
+      'GET',
+      `/audit_log?clinic_id=eq.${encodeURIComponent(clinicId)}&at=gte.${encodeURIComponent(fromIso)}&at=lt.${encodeURIComponent(toIso)}` +
+        `&order=at.desc,id.desc&limit=${limit}&select=*`,
+    )) as AuditRow[];
+  }
+}

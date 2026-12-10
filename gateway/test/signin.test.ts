@@ -64,3 +64,20 @@ test('a WhatsApp code signs in any role, by phone or by e-mail', async () => {
   assert.equal(unknown.status, 200);
   assert.equal(unknown.body.demoCode, undefined, 'no code for numbers nobody knows, same answer');
 });
+
+test('ACCOUNTS adds logins for live clinics, lists test ones, keeps clinic access up to date', async () => {
+  const accounts = [
+    { phone: '+7 700 000 00 06', role: 'doctor', password: 'doctor2026', name: 'Ким Сергей Викторович', links: { samal: 8 }, email: 'Kim2@mydoc.demo', demo: true, label: 'тестовая клиника' },
+    { phone: '77000000009', role: 'manager', password: 'admin2026', name: 'Руководитель демо-клиник', links: { samal: 1 } },
+  ];
+  const { call } = setup({ ACCOUNTS: JSON.stringify(accounts) });
+  const doctor = await signIn(call, 'kim2@mydoc.demo', 'doctor2026');
+  assert.equal(doctor.status, 200, JSON.stringify(doctor.body));
+  assert.equal(doctor.body.role, 'doctor');
+  const meta = (await call('GET', '/meta')).body;
+  assert.ok(meta.demoAccounts.some((a: any) => a.phone === '77000000006' && a.label === 'тестовая клиника'));
+  assert.ok(!meta.demoAccounts.some((a: any) => a.role === 'manager' && a.label === 'Руководитель демо-клиник'), 'only "demo" entries are listed');
+  const owner = await signIn(call, '77000000009', 'admin2026');
+  assert.deepEqual(owner.body.clinics.map((c: any) => c.id), ['samal'], 'clinic access follows ACCOUNTS');
+  assert.throws(() => setup({ ACCOUNTS: '[{"phone":"1","role":"doctor","password":"secret1"}]' }), /phone/);
+});

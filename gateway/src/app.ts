@@ -129,6 +129,8 @@ const routes: Route[] = [
     const q = url.searchParams;
     return gw.clinicPulse(s, p[0], q.get('date') || undefined, int(q, 'branchId', false));
   }],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/audit$/, async ({ gw, p, url, session }) =>
+    gw.clinicAudit(await session(), p[0], url.searchParams.get('date') || undefined)],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/week$/, async ({ gw, p, url, session }) => {
     const s = await session();
     const q = url.searchParams;

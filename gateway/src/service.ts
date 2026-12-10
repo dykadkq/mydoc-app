@@ -9,6 +9,8 @@ import { HttpError } from './http.ts';
 import type { Account, AccountStore, Role } from './store.ts';
 import type { MessageSender } from './sender.ts';
 import type { WaitEntry, WaitlistStore } from './waitlist.ts';
+import type { LimitStore } from './limits.ts';
+import type { AuditAction, AuditLog } from './audit.ts';
 import { dayPulse, weekPulse } from './pulse.ts';
 import type { People } from './pulse.ts';
 import { TEMPLATES, buildDetails, findTemplate } from './templates.ts';
@@ -23,6 +25,9 @@ export type Deps = {
   clinics: ClinicRuntime[];
   store: AccountStore;
   waitlist: WaitlistStore;
+  /** Failed sign-ins and code sends, shared by every isolate. */
+  limits: LimitStore;
+  audit: AuditLog;
   sender: MessageSender;
   secret: string;
   demo: boolean;
@@ -155,8 +160,6 @@ export function startTimes(slots: RawSlot[], durationSec: number, minStartSec: n
 export class Gateway {
   readonly deps: Deps;
   private idem = new Map<string, { exp: number; value: unknown }>();
-  private fails = new Map<string, { count: number; until: number }>();
-  private lastSend = new Map<string, number>();
 
   constructor(deps: Deps) {
     this.deps = deps;
@@ -184,9 +187,11 @@ export class Gateway {
 
   // ============ sessions ============
 
-  private async issue(role: Role, phone: string, name: string, links: Record<string, number>) {
+  /** `how` marks a sign-in (it goes to the audit log); a refreshed session after a booking passes nothing. */
+  private async issue(role: Role, phone: string, name: string, links: Record<string, number>, how?: 'password' | 'code' | 'switch') {
     const exp = Math.floor(this.now / 1000) + this.deps.sessionTtlSec;
     const session: Session = { v: 1, role, phone, name, links, exp };
+    if (how) await this.audit({ role, phone, name }, 'login', null, null, { method: how });
     return {
       token: await signToken(session, this.deps.secret),
       expiresAt: new Date(exp * 1000).toISOString(),
@@ -204,29 +209,63 @@ export class Gateway {
     return s;
   }
 
-  private checkLock(key: string) {
-    const f = this.fails.get(key);
+  // ============ limits and audit ============
+
+  /** Limit keys are hashed with the session secret: the table never holds a phone number or an e-mail. */
+  private limitKey(key: string) {
+    return sha256Hex(`limit:${key}:${this.deps.secret}`);
+  }
+
+  private async checkLock(key: string) {
+    const f = await this.deps.limits.get(await this.limitKey(key));
     if (f && f.until > this.now) {
       throw new HttpError(429, `Слишком много попыток. Попробуйте через ${Math.ceil((f.until - this.now) / 60000)} мин.`, 'locked');
     }
   }
 
-  private registerFail(key: string) {
-    const f = this.fails.get(key) ?? { count: 0, until: 0 };
+  /** Five failures in a row lock the login for ten minutes, in every isolate at once. */
+  private async registerFail(key: string) {
+    const k = await this.limitKey(key);
+    const f = (await this.deps.limits.get(k)) ?? { count: 0, until: 0 };
     f.count++;
     if (f.count >= MAX_LOGIN_FAILS) {
       f.until = this.now + LOCK_MS;
       f.count = 0;
+      const who = key.slice(key.indexOf(':') + 1);
+      await this.audit({ role: 'unknown', phone: who, name: '' }, 'login_locked', null, null, {});
     }
-    this.fails.set(key, f);
+    await this.deps.limits.put(k, f);
   }
 
-  private throttleSend(key: string) {
-    const last = this.lastSend.get(key) ?? 0;
-    if (this.now - last < RESEND_MS) {
-      throw new HttpError(429, `Повторная отправка через ${Math.ceil((RESEND_MS - (this.now - last)) / 1000)} с.`, 'too_soon');
+  private async clearFails(key: string) {
+    await this.deps.limits.delete(await this.limitKey(key));
+  }
+
+  private async throttleSend(key: string) {
+    const k = await this.limitKey(key);
+    const f = await this.deps.limits.get(k);
+    if (f && f.until > this.now) {
+      throw new HttpError(429, `Повторная отправка через ${Math.ceil((f.until - this.now) / 1000)} с.`, 'too_soon');
     }
-    this.lastSend.set(key, this.now);
+    await this.deps.limits.put(k, { count: 0, until: this.now + RESEND_MS });
+  }
+
+  /** Never breaks the action itself: a lost audit row is logged to the console instead. */
+  private async audit(actor: { role: string; phone: string; name: string }, action: AuditAction, clinicId: string | null, patientId: number | null, details: Record<string, unknown>) {
+    try {
+      await this.deps.audit.add({
+        at: new Date(this.now).toISOString(),
+        action,
+        actor_role: actor.role,
+        actor_phone: actor.phone,
+        actor_name: actor.name,
+        clinic_id: clinicId,
+        patient_id: patientId,
+        details,
+      });
+    } catch (e) {
+      console.error('audit write failed', e);
+    }
   }
 
   private phoneOrFail(raw: unknown): string {
@@ -259,17 +298,17 @@ export class Gateway {
   async patientLogin(rawPhone: unknown, password: unknown) {
     const phone = this.phoneOrFail(rawPhone);
     const key = `patient:${phone}`;
-    this.checkLock(key);
+    await this.checkLock(key);
     const acc = await this.deps.store.get(phone, 'patient');
     if (!acc || !(await verifyPassword(String(password ?? ''), acc.password_hash))) {
-      this.registerFail(key);
+      await this.registerFail(key);
       throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
     }
     const cards = await this.findPatientCards(phone);
     if (!cards.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
-    this.fails.delete(key);
+    await this.clearFails(key);
     const name = [...cards.values()][0].fio;
-    return this.issue('patient', phone, name, this.linksOf(cards));
+    return this.issue('patient', phone, name, this.linksOf(cards), 'password');
   }
 
   /**
@@ -278,7 +317,7 @@ export class Gateway {
    */
   async requestPatientPassword(rawPhone: unknown) {
     const phone = this.phoneOrFail(rawPhone);
-    this.throttleSend(`pw:${phone}`);
+    await this.throttleSend(`pw:${phone}`);
     const cards = await this.findPatientCards(phone);
     const answer: { sent: boolean; channel: string; demoPassword?: string } = { sent: true, channel: this.deps.sender.channel };
     if (!cards.size) return answer;
@@ -305,20 +344,20 @@ export class Gateway {
   async doctorLogin(rawPhone: unknown, password: unknown) {
     const phone = this.phoneOrFail(rawPhone);
     const key = `doctor:${phone}`;
-    this.checkLock(key);
+    await this.checkLock(key);
     const acc = await this.staffAccount(phone, 'doctor');
     if (!acc || !(await verifyPassword(String(password ?? ''), acc.password_hash))) {
-      this.registerFail(key);
+      await this.registerFail(key);
       throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
     }
     if (!Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
-    this.fails.delete(key);
-    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links);
+    await this.clearFails(key);
+    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links, 'password');
   }
 
   async requestDoctorCode(rawPhone: unknown) {
     const phone = this.phoneOrFail(rawPhone);
-    this.throttleSend(`otp:${phone}`);
+    await this.throttleSend(`otp:${phone}`);
     const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
     const acc = await this.staffAccount(phone, 'doctor');
     if (!acc) return answer;
@@ -335,7 +374,7 @@ export class Gateway {
     await this.checkCode(phone, rawCode);
     const acc = await this.staffAccount(phone, 'doctor');
     if (!acc || !Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
-    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links);
+    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links, 'code');
   }
 
   // ============ auth: one sign-in for everyone ============
@@ -369,15 +408,15 @@ export class Gateway {
       .sort((a, b) => rank(a.role) - rank(b.role));
   }
 
-  private staffSession(a: Account) {
+  private staffSession(a: Account, how: 'password' | 'code') {
     if (!Object.keys(a.links).length) throw new HttpError(403, 'Нет доступа ни к одной клинике.', 'no_access');
-    return this.issue(a.role, a.phone, a.display_name ?? (a.role === 'manager' ? 'Руководитель' : 'Врач'), a.links);
+    return this.issue(a.role, a.phone, a.display_name ?? (a.role === 'manager' ? 'Руководитель' : 'Врач'), a.links, how);
   }
 
-  private async patientSession(phone: string) {
+  private async patientSession(phone: string, how: 'password' | 'code') {
     const cards = await this.findPatientCards(phone);
     if (!cards.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
-    return this.issue('patient', phone, [...cards.values()][0].fio, this.linksOf(cards));
+    return this.issue('patient', phone, [...cards.values()][0].fio, this.linksOf(cards), how);
   }
 
   /**
@@ -387,7 +426,7 @@ export class Gateway {
   async login(rawLogin: unknown, password: unknown) {
     const l = this.parseLogin(rawLogin);
     const key = `login:${l.email ?? l.phone}`;
-    this.checkLock(key);
+    await this.checkLock(key);
     const pw = String(password ?? '');
     const candidates = await this.staffByLogin(l);
     if (l.phone) {
@@ -398,10 +437,10 @@ export class Gateway {
     if (!candidates.length) await verifyPassword(pw, await (this.dummyHash ??= hashPassword(randomPassword(12))));
     for (const a of candidates) {
       if (!(await verifyPassword(pw, a.password_hash))) continue;
-      this.fails.delete(key);
-      return a.role === 'patient' ? this.patientSession(a.phone) : this.staffSession(a);
+      await this.clearFails(key);
+      return a.role === 'patient' ? this.patientSession(a.phone, 'password') : this.staffSession(a, 'password');
     }
-    this.registerFail(key);
+    await this.registerFail(key);
     throw new HttpError(401, 'Неверный логин или пароль.', 'bad_credentials');
   }
 
@@ -412,7 +451,7 @@ export class Gateway {
     const phone = l.phone ?? staff[0]?.phone;
     const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
     if (!phone) return answer;
-    this.throttleSend(`otp:${phone}`);
+    await this.throttleSend(`otp:${phone}`);
     if (!staff.length && !(await this.findPatientCards(phone)).size) return answer;
     const code = randomDigits(6);
     await this.deps.store.putOtp({ phone, code_hash: await sha256Hex(`${phone}:${code}:${this.deps.secret}`), expires_at: this.now + CODE_TTL_MS, attempts: 0 });
@@ -446,7 +485,7 @@ export class Gateway {
     if (!phone) throw new HttpError(401, 'Код истёк. Запросите новый.', 'code_expired');
     await this.checkCode(phone, rawCode);
     const withAccess = staff.find((a) => Object.keys(a.links).length);
-    return withAccess ? this.staffSession(withAccess) : this.patientSession(phone);
+    return withAccess ? this.staffSession(withAccess, 'code') : this.patientSession(phone, 'code');
   }
 
   // ============ auth: clinic owner ============
@@ -455,15 +494,15 @@ export class Gateway {
   async managerLogin(rawPhone: unknown, password: unknown) {
     const phone = this.phoneOrFail(rawPhone);
     const key = `manager:${phone}`;
-    this.checkLock(key);
+    await this.checkLock(key);
     const acc = await this.staffAccount(phone, 'manager');
     if (!acc || !(await verifyPassword(String(password ?? ''), acc.password_hash))) {
-      this.registerFail(key);
+      await this.registerFail(key);
       throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
     }
     if (!Object.keys(acc.links).length) throw new HttpError(403, 'Нет доступа ни к одной клинике.', 'no_access');
-    this.fails.delete(key);
-    return this.issue('manager', phone, acc.display_name ?? 'Руководитель', acc.links);
+    await this.clearFails(key);
+    return this.issue('manager', phone, acc.display_name ?? 'Руководитель', acc.links, 'password');
   }
 
   /** A doctor who is also a patient switches roles without a second password. The reverse needs the doctor login. */
@@ -471,7 +510,7 @@ export class Gateway {
     if (s.role !== 'doctor') throw new HttpError(403, 'Чтобы войти как врач, используйте вход врача.', 'forbidden');
     const cards = await this.findPatientCards(s.phone);
     if (!cards.size) throw new HttpError(404, 'Карточка пациента с вашим номером не найдена.', 'no_card');
-    return this.issue('patient', s.phone, [...cards.values()][0].fio, this.linksOf(cards));
+    return this.issue('patient', s.phone, [...cards.values()][0].fio, this.linksOf(cards), 'switch');
   }
 
   async me(s: Session) {
@@ -673,6 +712,7 @@ export class Gateway {
             cl_need_update: 0,
           };
     const created = await c.api.createAppointment(body);
+    await this.audit(s, 'appointment_booked', clinicId, created.patient_id, { appointmentId: created.id, doctorId: b.doctorId, date: b.date, time: b.time });
     const links = { ...s.links, [clinicId]: created.patient_id };
     const [j] = await c.api.journal({ id: created.id });
     const d = await this.dict(c, [b.branchId]);
@@ -737,6 +777,7 @@ export class Gateway {
       throw new HttpError(409, `Отменить запись можно не позднее чем за ${this.deps.cancelMinHours} ч до приёма. Позвоните в клинику.`, 'too_late');
     }
     await c.api.cancelAppointment(id, { branch_id: j.branch_id, comment: 'Отменено пациентом в мобильном приложении' });
+    await this.audit(s, 'appointment_cancelled', clinicId, j.patient_id, { appointmentId: id });
     const waitlistNotified = await this.notifyWaitlist(c, j, s.phone);
     return { id, status: 'cancelled', waitlistNotified };
   }
@@ -755,6 +796,7 @@ export class Gateway {
       service_ids: j.details.filter((x) => x.detail_status !== 0).map((x) => x.service_id).join(','),
     });
     const [moved] = await c.api.journal({ id });
+    await this.audit(s, 'appointment_moved', clinicId, j.patient_id, { appointmentId: id, date: b.date, time: b.time });
     await this.notifyWaitlist(c, j, s.phone);
     await this.dropWaits(s.phone, clinicId, b.doctorId ?? j.master_id, b.date);
     return this.toAppointment(c, moved ?? j, d);
@@ -1040,6 +1082,7 @@ export class Gateway {
     }
     const [p] = await c.api.patients({ id: patientId });
     if (!p) throw new HttpError(404, 'Пациент не найден.', 'not_found');
+    await this.audit(s, 'card_opened', clinicId, patientId, {});
     const visits = (await c.api.patientSeeing({ patient_id: patientId })).filter((v) => v.patient_id === patientId);
     const d = await this.dict(c, [...journal.map((j) => j.branch_id), ...visits.map((v) => v.branch_id)]);
     const today = todayLocal(this.now);
@@ -1080,6 +1123,7 @@ export class Gateway {
       template_id: t.id,
       details,
     });
+    await this.audit(s, 'protocol_saved', clinicId, j.patient_id, { appointmentId: j.id, templateId: t.id, savedTo: c.api.mode === 'live' ? 'mydoc' : 'demo' });
     const followUpDate = typeof b.values?.next_visit === 'string' && isDate(b.values.next_visit) ? b.values.next_visit : null;
     let followUpNotice = false;
     if (followUpDate) followUpNotice = await this.tellAboutFollowUp(c, j.patient_id, s.name, followUpDate);
@@ -1166,6 +1210,34 @@ export class Gateway {
       ...dayPulse(journal, work, people, Math.max(localDayStartTs(date), nowTs)),
       waitlist: new Set(waiting.map((e) => e.phone)).size,
     };
+  }
+
+  /** What happened with patient data in a clinic on a day. Staff appear by name, patients only by their number. */
+  async clinicAudit(s: Session, clinicId: string, date = todayLocal(this.now)) {
+    if (!isDate(date)) throw new HttpError(400, 'Дата в формате ГГГГ-ММ-ДД.', 'validation');
+    const c = this.managerIn(s, clinicId);
+    const from = new Date(localDayStartTs(date) * 1000).toISOString();
+    const to = new Date(localDayStartTs(addDays(date, 1)) * 1000).toISOString();
+    const rows = await this.deps.audit.byClinic(c.id, from, to, 200);
+    const titles: Partial<Record<AuditAction, string>> = {
+      card_opened: 'Открыта карточка пациента',
+      protocol_saved: 'Сохранён протокол',
+      appointment_booked: 'Запись на приём',
+      appointment_cancelled: 'Отмена записи',
+      appointment_moved: 'Перенос записи',
+    };
+    const roles: Record<string, string> = { doctor: 'врач', manager: 'руководитель', patient: 'пациент в приложении' };
+    return rows.map((r) => ({
+      id: r.id,
+      at: r.at,
+      time: tsToLocalTime(Math.floor(Date.parse(r.at) / 1000)),
+      action: r.action,
+      title: titles[r.action] ?? r.action,
+      patientId: r.patient_id,
+      // A patient acting on their own visit stays anonymous here; staff are named.
+      actor: r.actor_role === 'patient' ? `Пациент №${r.patient_id ?? '—'}` : shortFio(r.actor_name || 'Сотрудник'),
+      actorRole: roles[r.actor_role] ?? r.actor_role,
+    }));
   }
 
   /** Seven days up to `to`: visits, no-shows, cancellations, revenue, top services and doctors, tips. */

@@ -145,7 +145,7 @@ class _BookingFlowState extends State<BookingFlow> {
         if (!didPop) _back();
       },
       child: Scaffold(
-        backgroundColor: done ? Colors.white : Brand.bg,
+        backgroundColor: done ? Brand.surface : Brand.bg,
         appBar: done
             ? null
             : AppBar(
@@ -254,7 +254,7 @@ class _BookingFlowState extends State<BookingFlow> {
                     Text(c.hasCard ? 'У вас есть карточка' : 'Первая запись: карточка создастся по ИИН', style: T.caption),
                   ]),
                 ),
-                const Icon(Icons.chevron_right_rounded, color: Brand.mist),
+                Icon(Icons.chevron_right_rounded, color: Brand.mist),
               ]),
             ),
             const SizedBox(height: 12),
@@ -292,7 +292,7 @@ class _BookingFlowState extends State<BookingFlow> {
                   const TintIcon(Icons.place_outlined, size: 46, round: false),
                   const SizedBox(width: 14),
                   Expanded(child: Text(b.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
-                  const Icon(Icons.chevron_right_rounded, color: Brand.mist),
+                  Icon(Icons.chevron_right_rounded, color: Brand.mist),
                 ]),
               ),
               const SizedBox(height: 12),
@@ -382,7 +382,7 @@ class _BookingFlowState extends State<BookingFlow> {
             _summary(),
             const SizedBox(height: 12),
             if (!_isMove && !_clinic!.hasCard) ...[
-              const InfoBanner(
+              InfoBanner(
                 text: 'В этой клинике у вас ещё нет карточки. Мы создадим её по данным вашей карточки из другой клиники. MyDoc сверяет ИИН, дубликата не будет.',
                 icon: Icons.badge_outlined,
                 tint: Brand.amberTint,
@@ -416,7 +416,7 @@ class _BookingFlowState extends State<BookingFlow> {
               child: Container(
                 width: 96,
                 height: 96,
-                decoration: const BoxDecoration(color: Brand.emeraldTint, shape: BoxShape.circle),
+                decoration: BoxDecoration(color: Brand.emeraldTint, shape: BoxShape.circle),
                 child: const PopIn(delay: Duration(milliseconds: 180), child: Icon(Icons.check_rounded, size: 54, color: Brand.emerald)),
               ),
             ),
@@ -500,7 +500,7 @@ class _ServiceStepState extends State<_ServiceStep> {
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           children: [
             TextField(
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Поиск услуги', fillColor: Colors.white),
+              decoration: InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Поиск услуги', fillColor: Brand.surface),
               onChanged: (v) => setState(() => _q = v.trim()),
             ),
             if (cats.length > 1) ...[
@@ -617,7 +617,7 @@ class _TimeStepState extends State<_TimeStep> {
       padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          const TintIcon(Icons.event_busy_rounded, tint: Brand.coralTint, color: Brand.coralInk, size: 46, round: false),
+          TintIcon(Icons.event_busy_rounded, tint: Brand.coralTint, color: Brand.coralInk, size: 46, round: false),
           const SizedBox(width: 14),
           Expanded(child: Text('${relativeDay(day)} всё занято', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
         ]),
@@ -699,7 +699,7 @@ class _TimeStepState extends State<_TimeStep> {
                       ]),
                       if (d.position.isNotEmpty) Text(d.position, style: T.caption),
                       const SizedBox(height: 4),
-                      Text(widget.service.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.turquoiseInk, fontSize: 13.5)),
+                      Text(widget.service.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: Brand.turquoiseInk, fontSize: 13.5)),
                     ]),
                   ),
                 ]),
@@ -752,7 +752,7 @@ class _TimeStepState extends State<_TimeStep> {
                     for (final (label, times) in groups)
                       if (times.isNotEmpty) ...[
                         const SizedBox(height: 14),
-                        Text(label, style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.slate, fontSize: 13)),
+                        Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: Brand.slate, fontSize: 13)),
                         const SizedBox(height: 8),
                         Wrap(spacing: 8, runSpacing: 8, children: [
                           for (final t in times)

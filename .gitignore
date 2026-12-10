@@ -19,3 +19,5 @@ gateway/dist/
 # Build output copied in by `npm run deploy`, and Supabase CLI temp files
 gateway/supabase/functions/api/index.js
 gateway/supabase/.temp/
+# Demo videos: large files, shared separately
+media/

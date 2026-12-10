@@ -202,7 +202,7 @@ class _AppointmentSheetState extends State<AppointmentSheet> {
               child: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Отменить запись'),
             ),
           ] else if (!a.isPast && !a.isCancelled)
-            const InfoBanner(
+            InfoBanner(
               text: 'Перенести или отменить запись в приложении можно не позднее чем за 2 часа до приёма. Позвоните в клинику.',
               tint: Brand.amberTint,
               ink: Brand.amberInk,

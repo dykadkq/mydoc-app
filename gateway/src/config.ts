@@ -10,6 +10,12 @@
  * SUPABASE_URL + SUPABASE_SECRET_KEYS (or the legacy SUPABASE_SERVICE_ROLE_KEY)
  *                    Set automatically inside Supabase Edge Functions. With them, logins and demo-clinic
  *                    state live in Postgres; without them, in memory (local development, tests).
+ * ACCOUNTS           JSON: logins for live clinics, created at start-up if missing (links and e-mail kept up to date,
+ *                    a changed password is never overwritten). Doctors and owners have no phones in MyDoc, so the
+ *                    clinic names them here:
+ *                    [{"phone":"77001234567","role":"doctor","password":"…","name":"…","links":{"clinic":436},
+ *                      "email":"…","demo":true,"label":"…"}]
+ *                    "demo": true also lists the login on the sign-in screen (test clinics only).
  * DEMO_TRAFFIC       "0": demo clinics start with only the scripted visits (tests). Default: a lived-in schedule
  *                    with background patients, so the clinic dashboard has numbers to show.
  * GREEN_API_INSTANCE, GREEN_API_TOKEN       WhatsApp delivery of passwords and codes.
@@ -29,14 +35,56 @@ import { MemoryStore, SupabaseStore } from './store.ts';
 import type { AccountStore } from './store.ts';
 import { MemoryWaitlist, SupabaseWaitlist } from './waitlist.ts';
 import type { WaitlistStore } from './waitlist.ts';
+import { MemoryLimits, SupabaseLimits } from './limits.ts';
+import type { LimitStore } from './limits.ts';
+import { MemoryAudit, SupabaseAudit } from './audit.ts';
+import type { AuditLog } from './audit.ts';
 import { GreenApiSender, NoopSender } from './sender.ts';
 import type { MessageSender } from './sender.ts';
 import { supabaseCredsFromEnv } from './supabase.ts';
-import { hashPassword } from './crypto.ts';
+import { hashPassword, normPhone } from './crypto.ts';
 
 export type Env = Record<string, string | undefined>;
 
 type ClinicConfig = { id: string; name: string; token?: string; demo?: boolean; countryId?: number; sourceId?: number };
+
+type ExtraAccount = {
+  phone: string;
+  role: 'patient' | 'doctor' | 'manager';
+  password: string;
+  name: string;
+  links: Record<string, number>;
+  email?: string;
+  demo?: boolean;
+  label?: string;
+};
+
+function parseAccounts(raw: string | undefined): ExtraAccount[] {
+  if (!raw) return [];
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    throw new Error('ACCOUNTS must be a JSON array');
+  }
+  if (!Array.isArray(list)) throw new Error('ACCOUNTS must be a JSON array');
+  return list.map((a, i) => {
+    const phone = normPhone(a?.phone);
+    if (!/^7\d{10}$/.test(phone)) throw new Error(`ACCOUNTS[${i}]: phone must be +7 and 10 digits`);
+    if (!['patient', 'doctor', 'manager'].includes(a.role)) throw new Error(`ACCOUNTS[${i}]: role is patient, doctor or manager`);
+    if (typeof a.password !== 'string' || a.password.length < 6) throw new Error(`ACCOUNTS[${i}]: password of 6+ characters`);
+    return {
+      phone,
+      role: a.role,
+      password: a.password,
+      name: String(a.name ?? ''),
+      links: a.links && typeof a.links === 'object' ? a.links : {},
+      email: typeof a.email === 'string' ? a.email.trim().toLowerCase() : undefined,
+      demo: a.demo === true,
+      label: typeof a.label === 'string' ? a.label : undefined,
+    };
+  });
+}
 
 export type GatewayOptions = {
   fetchImpl?: typeof fetch;
@@ -45,6 +93,8 @@ export type GatewayOptions = {
   store?: AccountStore;
   demoStore?: DemoStateStore;
   waitlist?: WaitlistStore;
+  limits?: LimitStore;
+  audit?: AuditLog;
   sender?: MessageSender;
 };
 
@@ -90,12 +140,15 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
 
   const store = opts.store ?? (creds ? new SupabaseStore(creds, opts.fetchImpl) : new MemoryStore());
   const waitlist = opts.waitlist ?? (creds ? new SupabaseWaitlist(creds, opts.fetchImpl) : new MemoryWaitlist());
+  const limits = opts.limits ?? (creds ? new SupabaseLimits(creds, opts.fetchImpl) : new MemoryLimits());
+  const audit = opts.audit ?? (creds ? new SupabaseAudit(creds, opts.fetchImpl) : new MemoryAudit());
   const sender =
     opts.sender ??
     (env.GREEN_API_INSTANCE && env.GREEN_API_TOKEN
       ? new GreenApiSender(env.GREEN_API_INSTANCE, env.GREEN_API_TOKEN, env.GREEN_API_URL, opts.fetchImpl)
       : new NoopSender());
 
+  const extra = parseAccounts(env.ACCOUNTS);
   const demoClinicIds = new Set(clinics.filter((c) => c.api.mode === 'demo').map((c) => c.id));
   const demoAccounts = DEMO_ACCOUNTS.filter((a) => a.role === 'patient' || Object.keys(a.links).some((id) => demoClinicIds.has(id))).map((a) => ({
     role: a.role,
@@ -109,20 +162,29 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     clinics,
     store,
     waitlist,
+    limits,
+    audit,
     sender,
     secret,
     demo,
     now,
     cancelMinHours: Number(env.CANCEL_MIN_HOURS ?? 2),
     sessionTtlSec: Number(env.SESSION_TTL_HOURS ?? 12) * 3600,
-    demoAccounts: demoClinicIds.size ? demoAccounts : [],
+    demoAccounts: [
+      ...(demoClinicIds.size ? demoAccounts : []),
+      // Test logins of live (test) clinics, marked "demo" in ACCOUNTS.
+      ...extra.filter((a) => a.demo).map((a) => ({ role: a.role, phone: a.phone, password: a.password, label: a.label ?? a.name, email: a.email ?? null })),
+    ],
   });
 
   // Seeding runs once per process; if the database is briefly unavailable, the next request retries it.
   let seeding: Promise<void> | null = null;
   const ready = (): Promise<void> => {
-    if (!demo) return Promise.resolve();
-    seeding ??= seedDemoAccounts(store, clinics).catch((e) => {
+    if (!demo && !extra.length) return Promise.resolve();
+    seeding ??= (async () => {
+      if (demo) await seedDemoAccounts(store, clinics);
+      await seedExtraAccounts(store, clinics, extra);
+    })().catch((e) => {
       seeding = null;
       throw e;
     });
@@ -142,6 +204,22 @@ async function seedDemoAccounts(store: AccountStore, clinics: ClinicRuntime[]) {
     if (existing) {
       // Accounts created before staff e-mail existed get their demo address; the password stays as it is.
       if (a.email && existing.email !== a.email) await store.put({ ...existing, email: a.email });
+      continue;
+    }
+    await store.put({ phone: a.phone, role: a.role, password_hash: await hashPassword(a.password), links, display_name: a.name, email: a.email ?? null });
+  }
+}
+
+/** Logins from ACCOUNTS: created when missing; links, name and e-mail follow the configuration, the password stays. */
+async function seedExtraAccounts(store: AccountStore, clinics: ClinicRuntime[], list: ExtraAccount[]) {
+  const known = new Set(clinics.map((c) => c.id));
+  for (const a of list) {
+    const links = Object.fromEntries(Object.entries(a.links).filter(([id]) => known.has(id)));
+    if (a.role !== 'patient' && !Object.keys(links).length) continue;
+    const existing = await store.get(a.phone, a.role);
+    if (existing) {
+      const same = JSON.stringify(existing.links) === JSON.stringify(links) && (existing.email ?? null) === (a.email ?? null) && existing.display_name === a.name;
+      if (!same) await store.put({ ...existing, links, email: a.email ?? null, display_name: a.name });
       continue;
     }
     await store.put({ phone: a.phone, role: a.role, password_hash: await hashPassword(a.password), links, display_name: a.name, email: a.email ?? null });

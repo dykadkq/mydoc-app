@@ -92,6 +92,21 @@ const TTL: Record<string, number> = {
 
 const MAX_PAGES = 4;
 
+/**
+ * The live API sends visit and shift times as seconds from the start of `day` (local midnight), e.g. 32400 = 09:00.
+ * The gateway works with absolute Unix timestamps, so such offsets are added to `day`. Absolute values pass through.
+ */
+export function withAbsoluteTimes<T>(row: T, day: number, fields: (keyof T)[]): T {
+  const out = { ...row };
+  for (const f of fields) {
+    const v = out[f];
+    if (typeof v === 'number' && v >= 0 && v < 3 * 86400 && typeof day === 'number' && day > 86400) {
+      (out as Record<keyof T, unknown>)[f] = day + v;
+    }
+  }
+  return out;
+}
+
 export class RealMyDoc implements MyDocApi {
   readonly mode = 'live' as const;
   private baseUrl: string;
@@ -239,17 +254,21 @@ export class RealMyDoc implements MyDocApi {
   moveAppointment(id: number, body: MoveAppointmentBody) {
     return this.write<RawMovedAppointment>('PATCH', `/appointments/${id}`, body);
   }
-  journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }) {
-    return this.list<RawJournal>('/journal', { ...q, limit: 100 });
+  async journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }) {
+    const rows = await this.list<RawJournal>('/journal', { ...q, limit: 100 });
+    return rows.map((j) => withAbsoluteTimes(j, j.day, ['timefrom', 'timeto']));
   }
   patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }) {
     return this.list<RawSeeing>('/patient-seeing', { ...q, limit: 100 });
   }
   users(q: { id?: number; branch_id?: number }) {
-    return this.list<RawUser>('/users', { ...q, limit: 200 });
+    // The live API calls this filter `branche_id` and rejects `branch_id` with HTTP 400.
+    const { branch_id, ...rest } = q;
+    return this.list<RawUser>('/users', { ...rest, ...(branch_id === undefined ? {} : { branche_id: branch_id }), limit: 200 });
   }
-  worktime(q: { branch_id?: number; user_id?: number; day?: number }) {
-    return this.list<RawWorktime>('/worktime', { ...q, limit: 100 });
+  async worktime(q: { branch_id?: number; user_id?: number; day?: number }) {
+    const rows = await this.list<RawWorktime>('/worktime', { ...q, limit: 100 });
+    return rows.map((w) => withAbsoluteTimes(w, w.day, ['time_from', 'time_to']));
   }
   countries() {
     return this.list<RawCountry>('/countries', { limit: 300 });

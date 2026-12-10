@@ -15,6 +15,7 @@ class AppState extends ChangeNotifier {
   final Api api;
   static const _storage = FlutterSecureStorage();
   static const _key = 'mydoc_session';
+  static const _themeKey = 'mydoc_theme';
 
   Session? session;
   Meta? meta;
@@ -23,7 +24,22 @@ class AppState extends ChangeNotifier {
   /// One-off message for the login screen (for example, "session expired").
   String? notice;
 
+  /// 'system' follows the phone's setting; 'light' and 'dark' are the user's choice in the profile.
+  String themeMode = 'system';
+
+  Future<void> setThemeMode(String mode) async {
+    themeMode = mode;
+    notifyListeners();
+    await _storage.write(key: _themeKey, value: mode);
+  }
+
   Future<void> init() async {
+    try {
+      themeMode = await _storage.read(key: _themeKey) ?? 'system';
+      notifyListeners();
+    } catch (_) {
+      themeMode = 'system';
+    }
     await loadMeta();
     try {
       final raw = await _storage.read(key: _key);

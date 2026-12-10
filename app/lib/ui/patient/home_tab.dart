@@ -277,10 +277,10 @@ class _HomeTabState extends State<HomeTab> {
                     onTap: () => _pickPlace(p),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+                      decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(18)),
                       child: Row(
                         children: [
-                          const Icon(Icons.local_hospital_outlined, color: Brand.turquoiseInk, size: 22),
+                          Icon(Icons.local_hospital_outlined, color: Brand.turquoiseInk, size: 22),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(
@@ -293,7 +293,7 @@ class _HomeTabState extends State<HomeTab> {
                           ),
                           if (p.clinic.isDemo) const DemoBadge(),
                           const SizedBox(width: 6),
-                          const Icon(Icons.unfold_more_rounded, color: Brand.slate),
+                          Icon(Icons.unfold_more_rounded, color: Brand.slate),
                         ],
                       ),
                     ),

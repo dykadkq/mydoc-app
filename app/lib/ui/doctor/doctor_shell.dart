@@ -126,9 +126,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             onTap: _pickPlace,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+              decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(18)),
               child: Row(children: [
-                const Icon(Icons.local_hospital_outlined, color: Brand.turquoiseInk),
+                Icon(Icons.local_hospital_outlined, color: Brand.turquoiseInk),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(_branch == null ? _clinic.name : '${_clinic.name}, ${_branch!.name}',
@@ -136,7 +136,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 ),
                 if (_clinic.mode == 'demo') const DemoBadge(),
                 const SizedBox(width: 6),
-                const Icon(Icons.unfold_more_rounded, color: Brand.slate),
+                Icon(Icons.unfold_more_rounded, color: Brand.slate),
               ]),
             ),
           ),
@@ -200,7 +200,7 @@ class _Stat extends StatelessWidget {
   Widget build(BuildContext context) {
     final (tint, ink) = switch (index) {
       0 => (Brand.turquoiseTint, Brand.turquoiseInk),
-      1 => (Colors.white, Brand.graphite),
+      1 => (Brand.surface, Brand.graphite),
       _ => (Brand.emeraldTint, Brand.emeraldInk),
     };
     return Container(
@@ -242,7 +242,7 @@ class _ScheduleRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 16),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(a.timeFrom, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                Text(a.timeTo, style: const TextStyle(color: Brand.mist, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                Text(a.timeTo, style: TextStyle(color: Brand.mist, fontSize: 12.5, fontWeight: FontWeight.w600)),
                 if (isNow) ...[
                   const SizedBox(height: 6),
                   Container(
@@ -275,7 +275,7 @@ class _ScheduleRow extends StatelessWidget {
                     StatusChip(status: a.status, label: a.statusLabel),
                   ]),
                 ),
-                const Icon(Icons.chevron_right_rounded, color: Brand.mist),
+                Icon(Icons.chevron_right_rounded, color: Brand.mist),
               ]),
             ),
           ),

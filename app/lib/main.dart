@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,20 +32,48 @@ class MyDocApp extends StatefulWidget {
   State<MyDocApp> createState() => _MyDocAppState();
 }
 
-class _MyDocAppState extends State<MyDocApp> {
+class _MyDocAppState extends State<MyDocApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
   String? _lastIdentity;
+  bool? _dark;
 
   @override
   void initState() {
     super.initState();
     widget.state.addListener(_onSession);
+    widget.state.addListener(_applyTheme);
+    WidgetsBinding.instance.addObserver(this);
+    _applyTheme();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.state.removeListener(_applyTheme);
     widget.state.removeListener(_onSession);
     super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => _applyTheme();
+
+  /// Light or dark, from the profile choice or the phone's setting. Most widgets read Brand colors
+  /// directly, so a change redraws every element; screens and their state stay where they were.
+  void _applyTheme() {
+    final mode = widget.state.themeMode;
+    final systemDark = WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
+    final dark = mode == 'dark' || (mode == 'system' && systemDark);
+    if (dark == _dark) return;
+    _dark = dark;
+    Brand.useDark(dark);
+    if (!mounted) return;
+    void redraw(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(redraw);
+    }
+
+    (context as Element).visitChildren(redraw);
+    setState(() {});
   }
 
   /// Login, logout or role switch: close every screen opened in the previous session.
@@ -66,6 +95,11 @@ class _MyDocAppState extends State<MyDocApp> {
         navigatorKey: _navigator,
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
+        // Light status-bar icons on the dark theme, dark ones on the light theme.
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: Brand.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: const _Root(),
       ),
     );

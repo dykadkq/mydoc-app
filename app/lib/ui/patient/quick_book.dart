@@ -103,7 +103,7 @@ class _QuickBookSheetState extends State<_QuickBookSheet> {
                 child: Container(
                   width: 76,
                   height: 76,
-                  decoration: const BoxDecoration(color: Brand.emeraldTint, shape: BoxShape.circle),
+                  decoration: BoxDecoration(color: Brand.emeraldTint, shape: BoxShape.circle),
                   child: const PopIn(delay: Duration(milliseconds: 180), child: Icon(Icons.check_rounded, size: 44, color: Brand.emerald)),
                 ),
               ),
@@ -213,7 +213,7 @@ class FollowUpCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const TintIcon(Icons.event_repeat_rounded, tint: Brand.emeraldTint, color: Brand.emeraldInk, size: 34),
+          TintIcon(Icons.event_repeat_rounded, tint: Brand.emeraldTint, color: Brand.emeraldInk, size: 34),
           const SizedBox(width: 10),
           const Expanded(child: Text('Повторный приём', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
           Text('после ${dayMonth(f.visitDate)}', style: T.small),
@@ -301,13 +301,13 @@ class WaitCard extends StatelessWidget {
               Text('${shortFio(w.doctorName)}, ${w.serviceName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.small),
             ]),
           ),
-          IconButton(onPressed: onLeave, tooltip: 'Выйти из листа ожидания', icon: const Icon(Icons.close_rounded, color: Brand.mist)),
+          IconButton(onPressed: onLeave, tooltip: 'Выйти из листа ожидания', icon: Icon(Icons.close_rounded, color: Brand.mist)),
         ]),
       );
     }
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Brand.surface,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Brand.coral, width: 1.6),
         boxShadow: [BoxShadow(color: Brand.coral.withValues(alpha: 0.18), blurRadius: 22, offset: const Offset(0, 8))],
@@ -315,14 +315,14 @@ class WaitCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const PulseRing(
+          PulseRing(
             color: Brand.coral,
             size: 34,
             child: TintIcon(Icons.notifications_active_rounded, tint: Brand.coralTint, color: Brand.coralInk, size: 34),
           ),
           const SizedBox(width: 10),
           Expanded(child: Text('Освободилось время, ${relativeDay(w.date).toLowerCase()}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
-          IconButton(onPressed: onLeave, tooltip: 'Выйти из листа ожидания', icon: const Icon(Icons.close_rounded, color: Brand.mist)),
+          IconButton(onPressed: onLeave, tooltip: 'Выйти из листа ожидания', icon: Icon(Icons.close_rounded, color: Brand.mist)),
         ]),
         const SizedBox(height: 8),
         Padding(

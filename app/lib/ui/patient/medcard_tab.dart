@@ -64,9 +64,9 @@ class _Soon extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       leading: TintIcon(icon, tint: Brand.surfaceAlt, color: Brand.slate, size: 40, round: false),
-      title: Text(title, style: const TextStyle(color: Brand.slate, fontWeight: FontWeight.w700)),
+      title: Text(title, style: TextStyle(color: Brand.slate, fontWeight: FontWeight.w700)),
       subtitle: Text(text),
-      trailing: const Text('скоро', style: TextStyle(color: Brand.mist, fontSize: 12, fontWeight: FontWeight.w700)),
+      trailing: Text('скоро', style: TextStyle(color: Brand.mist, fontSize: 12, fontWeight: FontWeight.w700)),
     );
   }
 }

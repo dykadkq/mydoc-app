@@ -25,7 +25,7 @@ class VisitCard extends StatelessWidget {
     return Panel(
       onTap: onTap,
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const TintIcon(Icons.description_outlined, tint: Brand.coralTint, color: Brand.coralInk, size: 46, round: false),
+        TintIcon(Icons.description_outlined, tint: Brand.coralTint, color: Brand.coralInk, size: 46, round: false),
         const SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -90,7 +90,7 @@ class VisitScreen extends StatelessWidget {
           for (final s in v.sections) ...[
             Panel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(s.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Brand.turquoiseInk)),
+                Text(s.title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Brand.turquoiseInk)),
                 const SizedBox(height: 6),
                 SelectableText(s.text, style: const TextStyle(fontSize: 15.5, height: 1.45, fontWeight: FontWeight.w500)),
               ]),

@@ -116,3 +116,21 @@ test('protocol text is cleaned from HTML and JSON', () => {
   assert.equal(cleanText('<p>Печень&nbsp;не увеличена</p><br>Контуры ровные'), 'Печень не увеличена\n\nКонтуры ровные');
   assert.equal(cleanText('{"Диагноз":"ОРВИ"}'), 'Диагноз: ОРВИ');
 });
+
+test('staff of a branch are asked with branche_id, the name the live API expects', async () => {
+  const { api, calls } = fake(() => ok([{ id: 436, fullname: 'Врач', username: 'doc' }]));
+  await api.users({ branch_id: 2 });
+  const url = new URL(calls[0].url);
+  assert.equal(url.searchParams.get('branche_id'), '2');
+  assert.equal(url.searchParams.has('branch_id'), false);
+});
+
+test('visit times sent as seconds from the start of the day become timestamps', async () => {
+  const day = 1796842800; // 2026-12-10 00:00 in Almaty
+  const { api } = fake(() => ok([{ id: 1, patient_id: 2, day, timefrom: 32400, timeto: 34200, master_id: 3, status: 1, rec_status: 1, branch_id: 2, details: [] }]));
+  const [j] = await api.journal({ patient_id: 2 });
+  assert.equal(j.timefrom, day + 32400);
+  assert.equal(j.timeto, day + 34200);
+  const { api: abs } = fake(() => ok([{ id: 1, patient_id: 2, day, timefrom: day + 600, timeto: day + 1200, master_id: 3, status: 1, rec_status: 1, branch_id: 2, details: [] }]));
+  assert.equal((await abs.journal({ patient_id: 2 }))[0].timefrom, day + 600, 'absolute times stay as they are');
+});

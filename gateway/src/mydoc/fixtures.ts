@@ -255,6 +255,6 @@ export const DEMO_ACCOUNTS: {
   { phone: '77000000001', role: 'patient', password: 'demo2026', name: 'Серикова Алия Каиратовна', label: 'Алия — карточки в двух клиниках', links: {} },
   { phone: '77000000003', role: 'patient', password: 'demo2026', name: 'Оспанов Тимур Асланович', label: 'Тимур — одна клиника', links: {} },
   { phone: '77000000002', role: 'doctor', password: 'doctor2026', name: 'Ахметова Динара Сериковна', label: 'Терапевт — две клиники, ещё и пациент', links: { samal: 7, bereke: 23 }, email: 'akhmetova@mydoc.demo' },
-  { phone: '77000000004', role: 'doctor', password: 'doctor2026', name: 'Ким Сергей Викторович', label: 'Врач УЗИ — одна клиника', links: { samal: 8 }, email: 'kim@mydoc.demo' },
-  { phone: '77000000009', role: 'manager', password: 'admin2026', name: 'Руководитель демо-клиник', label: 'Руководитель — обе клиники', links: { samal: 1, bereke: 1 }, email: 'admin@mydoc.demo' },
+  { phone: '77000000004', role: 'doctor', password: 'doctor2026', name: 'Ким Сергей Викторович', label: 'УЗИ-диагност, одна клиника', links: { samal: 8 }, email: 'kim@mydoc.demo' },
+  { phone: '77000000009', role: 'manager', password: 'admin2026', name: 'Руководитель демо-клиник', label: 'обе демо-клиники', links: { samal: 1, bereke: 1 }, email: 'admin@mydoc.demo' },
 ];

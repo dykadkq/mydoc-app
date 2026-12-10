@@ -545,6 +545,27 @@ class WaitEntry {
 
 // ---------- clinic owner ----------
 
+/// One event of the audit log: who did what. Patients appear only as numbers.
+class AuditItem {
+  AuditItem({required this.action, required this.time, required this.title, required this.actor, required this.actorRole, this.patientId});
+
+  factory AuditItem.fromJson(Json j) => AuditItem(
+        action: '${j['action']}',
+        time: '${j['time']}',
+        title: '${j['title']}',
+        actor: '${j['actor']}',
+        actorRole: '${j['actorRole']}',
+        patientId: j['patientId'] == null ? null : _int(j['patientId']),
+      );
+
+  final String action;
+  final String time;
+  final String title;
+  final String actor;
+  final String actorRole;
+  final int? patientId;
+}
+
 class ManagerClinic {
   ManagerClinic(this.id, this.name, this.mode, this.branches);
 

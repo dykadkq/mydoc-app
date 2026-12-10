@@ -1,5 +1,6 @@
 -- Gateway tables in the Supabase project. Applied as the migrations "gateway_tables",
--- "manager_role_and_waitlist" and "staff_email_login" (this file is their combined result).
+-- "manager_role_and_waitlist", "staff_email_login" and "rate_limits_and_audit_log"
+-- (this file is their combined result).
 -- No medical data lives here: patient cards, visits and protocols stay in MyDoc.
 -- Only the gateway (Edge Function `api`, secret key → service_role) reads and writes these tables:
 -- RLS is on with no policies, and anon / authenticated have no privileges at all.
@@ -48,10 +49,42 @@ comment on table public.waitlist is 'Patients waiting for a cancellation with a 
 create unique index if not exists waitlist_request_key on public.waitlist (phone, clinic_id, doctor_id, service_id, date);
 create index if not exists waitlist_clinic_date on public.waitlist (clinic_id, date);
 
+-- Sign-in limits shared by every gateway isolate. Keys are SHA-256 hashes: no phone numbers or e-mails here.
+create table if not exists public.rate_limits (
+  key         text        primary key check (key ~ '^[0-9a-f]{64}$'),
+  count       integer     not null default 0 check (count >= 0),
+  until       timestamptz,
+  updated_at  timestamptz not null default now()
+);
+comment on table public.rate_limits is 'Failed sign-ins and WhatsApp code sends per hashed login: lockouts and resend throttling for all gateway isolates.';
+
+-- Who did what with patient data. Append-only for the gateway.
+create table if not exists public.audit_log (
+  id           bigint      generated always as identity primary key,
+  at           timestamptz not null default now(),
+  action       text        not null,
+  actor_role   text        not null,
+  actor_phone  text        not null,
+  actor_name   text        not null default '',
+  clinic_id    text,
+  patient_id   integer,
+  details      jsonb       not null default '{}'::jsonb
+);
+comment on table public.audit_log is 'Audit log: sign-ins, opened patient cards, saved protocols, bookings, moves and cancellations. Rows are never changed.';
+create index if not exists audit_log_clinic_at on public.audit_log (clinic_id, at desc);
+
 alter table public.app_accounts enable row level security;
 alter table public.app_otp      enable row level security;
 alter table public.demo_state   enable row level security;
 alter table public.waitlist     enable row level security;
+alter table public.rate_limits  enable row level security;
+alter table public.audit_log    enable row level security;
 
 revoke all on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist from anon, authenticated, public;
 grant select, insert, update, delete on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist to service_role;
+
+revoke all on table public.rate_limits, public.audit_log from anon, authenticated, public;
+grant select, insert, update, delete on table public.rate_limits to service_role;
+-- The gateway may only add to the audit log and read it.
+revoke all on table public.audit_log from service_role;
+grant select, insert on table public.audit_log to service_role;

@@ -28,7 +28,7 @@ class AppointmentCard extends StatelessWidget {
             child: Column(children: [
               Text('${d.day}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.1, color: active ? Brand.turquoiseInk : Brand.slate)),
               Text(dayMonth(a.date).split(' ').last.substring(0, 3), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: active ? Brand.turquoiseInk : Brand.slate)),
-              Text(weekdayShort(a.date), style: const TextStyle(fontSize: 11.5, color: Brand.mist, fontWeight: FontWeight.w600)),
+              Text(weekdayShort(a.date), style: TextStyle(fontSize: 11.5, color: Brand.mist, fontWeight: FontWeight.w600)),
             ]),
           ),
           const SizedBox(width: 14),
@@ -36,7 +36,7 @@ class AppointmentCard extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Text(a.timeFrom, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-                Text(' – ${a.timeTo}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: Brand.slate)),
+                Text(' – ${a.timeTo}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: Brand.slate)),
                 const Spacer(),
                 StatusChip(status: a.status, label: a.statusLabel),
               ]),
@@ -46,7 +46,7 @@ class AppointmentCard extends StatelessWidget {
               Text(a.doctorName, style: T.caption),
               const SizedBox(height: 8),
               Row(children: [
-                const Icon(Icons.place_outlined, size: 15, color: Brand.mist),
+                Icon(Icons.place_outlined, size: 15, color: Brand.mist),
                 const SizedBox(width: 4),
                 Expanded(child: Text('${a.clinicName}, ${a.branchName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.small)),
               ]),

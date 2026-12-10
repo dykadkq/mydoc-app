@@ -65,7 +65,7 @@ class ProfileTab extends StatelessWidget {
                     title: Text(clinics[i].name),
                     trailing: clinics[i].isDemo
                         ? const DemoBadge()
-                        : const Text('MyDoc', style: TextStyle(color: Brand.emeraldInk, fontSize: 12, fontWeight: FontWeight.w800)),
+                        : Text('MyDoc', style: TextStyle(color: Brand.emeraldInk, fontSize: 12, fontWeight: FontWeight.w800)),
                   ),
               ]),
             ),
@@ -88,14 +88,14 @@ class ProfileTab extends StatelessWidget {
                   ),
                 if (!s.isDoctor && !s.isManager)
                   ListTile(
-                    leading: const TintIcon(Icons.medical_services_outlined, tint: Brand.coralTint, color: Brand.coralInk, size: 40, round: false),
+                    leading: TintIcon(Icons.medical_services_outlined, tint: Brand.coralTint, color: Brand.coralInk, size: 40, round: false),
                     title: const Text('Войти как врач или руководитель'),
                     subtitle: const Text('Тот же вход: номер или почта и пароль'),
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen())),
                   ),
                 ListTile(
-                  leading: const TintIcon(Icons.logout_rounded, tint: Brand.coralTint, color: Brand.coralInk, size: 40, round: false),
-                  title: const Text('Выйти', style: TextStyle(color: Brand.coralInk)),
+                  leading: TintIcon(Icons.logout_rounded, tint: Brand.coralTint, color: Brand.coralInk, size: 40, round: false),
+                  title: Text('Выйти', style: TextStyle(color: Brand.coralInk)),
                   onTap: () async {
                     if (await confirm(context, title: 'Выйти?', text: 'Для входа понадобится пароль или код.', ok: 'Выйти')) {
                       await app.logout();
@@ -104,8 +104,25 @@ class ProfileTab extends StatelessWidget {
                 ),
               ]),
             ),
+            const SectionHeader('Оформление'),
+            Panel(
+              padding: const EdgeInsets.all(12),
+              child: SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'system', label: Text('Авто')),
+                    ButtonSegment(value: 'light', label: Text('Светлая')),
+                    ButtonSegment(value: 'dark', label: Text('Тёмная')),
+                  ],
+                  selected: {app.themeMode},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => app.setThemeMode(v.first),
+                ),
+              ),
+            ),
             const SizedBox(height: 24),
-            Center(child: Text('Шлюз: ${AppConfig.gatewayUrl}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Brand.mist))),
+            Center(child: Text('Шлюз: ${AppConfig.gatewayUrl}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: Brand.mist))),
           ],
         );
       },

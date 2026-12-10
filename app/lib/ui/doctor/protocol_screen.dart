@@ -87,7 +87,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
       await showDialog<void>(
         context: context,
         builder: (c) => AlertDialog(
-          icon: const TintIcon(Icons.check_rounded, tint: Brand.emeraldTint, color: Brand.emerald, size: 64),
+          icon: TintIcon(Icons.check_rounded, tint: Brand.emeraldTint, color: Brand.emerald, size: 64),
           title: const Text('Протокол сохранён', textAlign: TextAlign.center),
           content: Text(
             r['savedTo'] == 'mydoc'
@@ -159,7 +159,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
                       Panel(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(g.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: Brand.turquoiseInk)),
+                          Text(g.name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: Brand.turquoiseInk)),
                           const SizedBox(height: 12),
                           for (final f in g.fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
                         ]),
@@ -203,7 +203,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
           initialValue: _values[f.id] as String?,
           validator: (v) => f.required && v == null ? 'Выберите вариант' : null,
           builder: (state) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: const TextStyle(fontSize: 13.5, color: Brand.slate, fontWeight: FontWeight.w700)),
+            Text(label, style: TextStyle(fontSize: 13.5, color: Brand.slate, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final o in f.options)
@@ -234,7 +234,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
             controller: _ctrl(f.id),
             keyboardType: TextInputType.datetime,
             inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]')), LengthLimitingTextInputFormatter(10)],
-            decoration: InputDecoration(labelText: label, hintText: 'ДД.ММ.ГГГГ', suffixIcon: const Icon(Icons.event_outlined, color: Brand.slate)),
+            decoration: InputDecoration(labelText: label, hintText: 'ДД.ММ.ГГГГ', suffixIcon: Icon(Icons.event_outlined, color: Brand.slate)),
             validator: (v) {
               final r = requiredText(v);
               if (r != null) return r;
@@ -246,7 +246,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (text, days) in [('через неделю', 7), ('через 2 недели', 14), ('через месяц', 30)])
               ActionChip(
-                label: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.turquoiseInk)),
+                label: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.turquoiseInk)),
                 backgroundColor: Brand.turquoiseTint,
                 onPressed: () {
                   final d = DateTime.now().add(Duration(days: days));

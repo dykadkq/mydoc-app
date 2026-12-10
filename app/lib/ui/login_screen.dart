@@ -132,8 +132,8 @@ class _LoginScreenState extends State<LoginScreen> {
     final demo = meta != null && meta.demo ? meta.demoAccounts : const <DemoAccount>[];
 
     return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(backgroundColor: Colors.white, automaticallyImplyLeading: Navigator.of(context).canPop()),
+      backgroundColor: Brand.surface,
+      appBar: AppBar(backgroundColor: Brand.surface, automaticallyImplyLeading: Navigator.of(context).canPop()),
       body: SafeArea(
         top: false,
         child: Center(
@@ -221,7 +221,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
-                  Text(_error!, style: const TextStyle(color: Brand.coralInk, fontWeight: FontWeight.w600)),
+                  Text(_error!, style: TextStyle(color: Brand.coralInk, fontWeight: FontWeight.w600)),
                 ],
                 const SizedBox(height: 22),
                 FilledButton(
@@ -275,7 +275,7 @@ class _DemoAccounts extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               title: Text('${_role(a.role)}: ${a.label}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
               subtitle: Text('${a.email != null ? '${a.email} или ' : ''}${prettyPhone(a.phone)}, пароль ${a.password}'),
-              trailing: const Icon(Icons.arrow_outward_rounded, size: 18, color: Brand.turquoiseInk),
+              trailing: Icon(Icons.arrow_outward_rounded, size: 18, color: Brand.turquoiseInk),
               onTap: () => onPick(a),
             ),
         ],
