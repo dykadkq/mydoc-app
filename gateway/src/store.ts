@@ -15,6 +15,8 @@ export type Account = {
   /** clinicId → MyDoc user id (doctors). Patients are matched by phone at every login. */
   links: Record<string, number>;
   display_name: string | null;
+  /** Doctors and clinic owners may also sign in with e-mail (stored lower-case). */
+  email?: string | null;
 };
 
 export type OtpRow = { phone: string; code_hash: string; expires_at: number; attempts: number };
@@ -22,6 +24,8 @@ export type OtpRow = { phone: string; code_hash: string; expires_at: number; att
 export interface AccountStore {
   readonly kind: string;
   get(phone: string, role: Role): Promise<Account | null>;
+  /** Accounts with this e-mail (lower-case), any role. */
+  byEmail(email: string): Promise<Account[]>;
   put(a: Account): Promise<void>;
   putOtp(o: OtpRow): Promise<void>;
   getOtp(phone: string): Promise<OtpRow | null>;
@@ -36,6 +40,9 @@ export class MemoryStore implements AccountStore {
   async get(phone: string, role: Role) {
     const a = this.accounts.get(`${role}:${phone}`);
     return a ? { ...a, links: { ...a.links } } : null;
+  }
+  async byEmail(email: string) {
+    return [...this.accounts.values()].filter((a) => a.email === email).map((a) => ({ ...a, links: { ...a.links } }));
   }
   async put(a: Account) {
     this.accounts.set(`${a.role}:${a.phone}`, { ...a, links: { ...a.links } });
@@ -64,9 +71,16 @@ export class SupabaseStore implements AccountStore {
   async get(phone: string, role: Role) {
     const rows = (await this.db.call(
       'GET',
-      `/app_accounts?phone=eq.${encodeURIComponent(phone)}&role=eq.${role}&select=phone,role,password_hash,links,display_name`,
+      `/app_accounts?phone=eq.${encodeURIComponent(phone)}&role=eq.${role}&select=phone,role,password_hash,links,display_name,email`,
     )) as Account[];
     return rows[0] ? { ...rows[0], links: rows[0].links ?? {} } : null;
+  }
+  async byEmail(email: string) {
+    const rows = (await this.db.call(
+      'GET',
+      `/app_accounts?email=eq.${encodeURIComponent(email)}&select=phone,role,password_hash,links,display_name,email`,
+    )) as Account[];
+    return rows.map((r) => ({ ...r, links: r.links ?? {} }));
   }
   async put(a: Account) {
     await this.db.call('POST', '/app_accounts?on_conflict=phone,role', { ...a, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=minimal');

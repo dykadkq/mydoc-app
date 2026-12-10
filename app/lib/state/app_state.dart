@@ -62,29 +62,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loginPatient(String phone, String password) async =>
-      _apply(await api.post('/auth/patient/login', {'phone': phone, 'password': password}));
+  /// One sign-in for every role: a phone (or a staff e-mail) and a password. The answer says who it is.
+  Future<void> login(String login, String password) async => _apply(await api.post('/auth/login', {'login': login, 'password': password}));
 
-  /// Returns the demo password when the gateway runs in demo mode, otherwise null (it went to WhatsApp).
-  Future<String?> requestPassword(String phone) async {
-    final r = Json.from(await api.post('/auth/patient/password', {'phone': phone}) as Map);
-    return r['demoPassword'] as String?;
-  }
-
-  Future<void> loginDoctor(String phone, String password) async =>
-      _apply(await api.post('/auth/doctor/login', {'phone': phone, 'password': password}));
-
-  Future<String?> requestDoctorCode(String phone) async {
-    final r = Json.from(await api.post('/auth/doctor/code', {'phone': phone}) as Map);
+  /// A one-time code in WhatsApp. Returns the code in demo mode, otherwise null (it went to WhatsApp).
+  Future<String?> requestCode(String login) async {
+    final r = Json.from(await api.post('/auth/code', {'login': login}) as Map);
     return r['demoCode'] as String?;
   }
 
-  Future<void> verifyDoctorCode(String phone, String code) async =>
-      _apply(await api.post('/auth/doctor/code/verify', {'phone': phone, 'code': code}));
-
-  /// Clinic owners: numbers of their clinics, no patient cards.
-  Future<void> loginManager(String phone, String password) async =>
-      _apply(await api.post('/auth/manager/login', {'phone': phone, 'password': password}));
+  Future<void> verifyCode(String login, String code) async =>
+      _apply(await api.post('/auth/code/verify', {'login': login, 'code': code}));
 
   Future<void> switchToPatient() async => _apply(await api.post('/auth/switch-to-patient'));
 

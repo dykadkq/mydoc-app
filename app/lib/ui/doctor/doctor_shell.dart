@@ -159,7 +159,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: _Stat(
-                          value: s.workHours.isEmpty ? 'выходной' : s.workHours.first.replaceAll(RegExp(r'(^|–)0'), r'$1'),
+                          value: s.workHours.isEmpty ? 'выходной' : s.workHours.first.replaceAllMapped(RegExp(r'(^|–)0'), (m) => m[1]!),
                           label: 'часы приёма',
                           index: 1,
                           small: true,

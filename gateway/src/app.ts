@@ -19,6 +19,17 @@ const routes: Route[] = [
   ['GET', /^\/meta$/, async ({ gw }) => gw.meta()],
 
   // ---- auth ----
+  // One sign-in for every role: phone or e-mail plus password, or a WhatsApp code.
+  ['POST', /^\/auth\/login$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.login(b.login, b.password);
+  }],
+  ['POST', /^\/auth\/code$/, async ({ gw, body }) => gw.requestCode((await body()).login)],
+  ['POST', /^\/auth\/code\/verify$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.verifyCode(b.login, b.code);
+  }],
+  // Role-specific sign-ins, kept for builds of the app made before the shared one.
   ['POST', /^\/auth\/patient\/login$/, async ({ gw, body }) => {
     const b = await body();
     return gw.patientLogin(b.phone, b.password);

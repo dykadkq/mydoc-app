@@ -1,5 +1,5 @@
--- Gateway tables in the Supabase project. Applied as the migrations "gateway_tables" and
--- "manager_role_and_waitlist" (this file is their combined result).
+-- Gateway tables in the Supabase project. Applied as the migrations "gateway_tables",
+-- "manager_role_and_waitlist" and "staff_email_login" (this file is their combined result).
 -- No medical data lives here: patient cards, visits and protocols stay in MyDoc.
 -- Only the gateway (Edge Function `api`, secret key → service_role) reads and writes these tables:
 -- RLS is on with no policies, and anon / authenticated have no privileges at all.
@@ -10,9 +10,11 @@ create table if not exists public.app_accounts (
   password_hash  text,
   links          jsonb       not null default '{}'::jsonb,
   display_name   text,
+  email          text        check (email is null or email = lower(email)),
   updated_at     timestamptz not null default now(),
   primary key (phone, role)
 );
+create unique index if not exists app_accounts_email_role on public.app_accounts (email, role) where email is not null;
 comment on table public.app_accounts is 'MyDoc gateway logins: phone + role → password hash and, for doctors and clinic owners, the clinics they may open. No medical data.';
 
 create table if not exists public.app_otp (

@@ -89,9 +89,9 @@ class ProfileTab extends StatelessWidget {
                 if (!s.isDoctor && !s.isManager)
                   ListTile(
                     leading: const TintIcon(Icons.medical_services_outlined, tint: Brand.coralTint, color: Brand.coralInk, size: 40, round: false),
-                    title: const Text('Я врач, войти как врач'),
-                    subtitle: const Text('Нужен пароль врача или код из WhatsApp'),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen(initialRole: 'doctor'))),
+                    title: const Text('Войти как врач или руководитель'),
+                    subtitle: const Text('Тот же вход: номер или почта и пароль'),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen())),
                   ),
                 ListTile(
                   leading: const TintIcon(Icons.logout_rounded, tint: Brand.coralTint, color: Brand.coralInk, size: 40, round: false),

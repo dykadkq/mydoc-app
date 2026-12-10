@@ -102,6 +102,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     phone: a.phone,
     password: a.password,
     label: a.label,
+    email: a.email ?? null,
   }));
 
   const gateway = new Gateway({
@@ -138,7 +139,11 @@ async function seedDemoAccounts(store: AccountStore, clinics: ClinicRuntime[]) {
     const links = Object.fromEntries(Object.entries(a.links).filter(([id]) => demoIds.has(id)));
     if (a.role !== 'patient' && !Object.keys(links).length) continue;
     const existing = await store.get(a.phone, a.role);
-    if (existing) continue;
-    await store.put({ phone: a.phone, role: a.role, password_hash: await hashPassword(a.password), links, display_name: a.name });
+    if (existing) {
+      // Accounts created before staff e-mail existed get their demo address; the password stays as it is.
+      if (a.email && existing.email !== a.email) await store.put({ ...existing, email: a.email });
+      continue;
+    }
+    await store.put({ phone: a.phone, role: a.role, password_hash: await hashPassword(a.password), links, display_name: a.name, email: a.email ?? null });
   }
 }

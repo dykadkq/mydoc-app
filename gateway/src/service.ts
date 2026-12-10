@@ -6,7 +6,7 @@
 
 import type { MyDocApi, RawBranch, RawJournal, RawPatient, RawSeeing, RawService, RawSlot } from './mydoc/api.ts';
 import { HttpError } from './http.ts';
-import type { AccountStore, Role } from './store.ts';
+import type { Account, AccountStore, Role } from './store.ts';
 import type { MessageSender } from './sender.ts';
 import type { WaitEntry, WaitlistStore } from './waitlist.ts';
 import { dayPulse, weekPulse } from './pulse.ts';
@@ -30,7 +30,7 @@ export type Deps = {
   /** Patients may cancel or move a visit until this many hours before it. */
   cancelMinHours: number;
   sessionTtlSec: number;
-  demoAccounts: { role: Role; phone: string; password: string; label: string }[];
+  demoAccounts: { role: Role; phone: string; password: string; label: string; email?: string | null }[];
 };
 
 const STATUS: Record<number, [string, string]> = {
@@ -332,6 +332,98 @@ export class Gateway {
 
   async verifyDoctorCode(rawPhone: unknown, rawCode: unknown) {
     const phone = this.phoneOrFail(rawPhone);
+    await this.checkCode(phone, rawCode);
+    const acc = await this.staffAccount(phone, 'doctor');
+    if (!acc || !Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
+    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links);
+  }
+
+  // ============ auth: one sign-in for everyone ============
+
+  private dummyHash: Promise<string> | null = null;
+
+  /** "+7 700 000 00 01", "8 700 000 0001" or "kim@mydoc.demo". */
+  private parseLogin(raw: unknown): { phone?: string; email?: string } {
+    const s = String(raw ?? '').trim();
+    if (s.includes('@')) {
+      const email = s.toLowerCase();
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Проверьте адрес почты.', 'validation');
+      return { email };
+    }
+    const phone = normPhone(s);
+    if (!/^7\d{10}$/.test(phone)) throw new HttpError(400, 'Введите номер телефона (+7 XXX XXX XX XX) или почту.', 'validation');
+    return { phone };
+  }
+
+  /** Doctor and owner accounts reachable with this login, the owner first. Clinics that are not connected are dropped. */
+  private async staffByLogin(l: { phone?: string; email?: string }): Promise<Account[]> {
+    const found: Account[] = [];
+    if (l.email) found.push(...(await this.deps.store.byEmail(l.email)).filter((a) => a.role !== 'patient'));
+    else for (const role of ['manager', 'doctor'] as const) {
+      const a = await this.deps.store.get(l.phone!, role);
+      if (a) found.push(a);
+    }
+    const rank = (r: Role) => (r === 'manager' ? 0 : 1);
+    return found
+      .map((a) => ({ ...a, links: Object.fromEntries(Object.entries(a.links).filter(([id]) => this.deps.clinics.some((c) => c.id === id))) }))
+      .sort((a, b) => rank(a.role) - rank(b.role));
+  }
+
+  private staffSession(a: Account) {
+    if (!Object.keys(a.links).length) throw new HttpError(403, 'Нет доступа ни к одной клинике.', 'no_access');
+    return this.issue(a.role, a.phone, a.display_name ?? (a.role === 'manager' ? 'Руководитель' : 'Врач'), a.links);
+  }
+
+  private async patientSession(phone: string) {
+    const cards = await this.findPatientCards(phone);
+    if (!cards.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
+    return this.issue('patient', phone, [...cards.values()][0].fio, this.linksOf(cards));
+  }
+
+  /**
+   * One sign-in for patients, doctors and clinic owners: whose password matches decides the role.
+   * Staff accounts go first (owner, then doctor), then the patient account of the phone.
+   */
+  async login(rawLogin: unknown, password: unknown) {
+    const l = this.parseLogin(rawLogin);
+    const key = `login:${l.email ?? l.phone}`;
+    this.checkLock(key);
+    const pw = String(password ?? '');
+    const candidates = await this.staffByLogin(l);
+    if (l.phone) {
+      const patient = await this.deps.store.get(l.phone, 'patient');
+      if (patient) candidates.push(patient);
+    }
+    // Unknown logins cost one hash check too, so the answer time does not reveal who has an account.
+    if (!candidates.length) await verifyPassword(pw, await (this.dummyHash ??= hashPassword(randomPassword(12))));
+    for (const a of candidates) {
+      if (!(await verifyPassword(pw, a.password_hash))) continue;
+      this.fails.delete(key);
+      return a.role === 'patient' ? this.patientSession(a.phone) : this.staffSession(a);
+    }
+    this.registerFail(key);
+    throw new HttpError(401, 'Неверный логин или пароль.', 'bad_credentials');
+  }
+
+  /** A one-time code in WhatsApp for any role. The answer is the same for unknown logins. */
+  async requestCode(rawLogin: unknown) {
+    const l = this.parseLogin(rawLogin);
+    const staff = await this.staffByLogin(l);
+    const phone = l.phone ?? staff[0]?.phone;
+    const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
+    if (!phone) return answer;
+    this.throttleSend(`otp:${phone}`);
+    if (!staff.length && !(await this.findPatientCards(phone)).size) return answer;
+    const code = randomDigits(6);
+    await this.deps.store.putOtp({ phone, code_hash: await sha256Hex(`${phone}:${code}:${this.deps.secret}`), expires_at: this.now + CODE_TTL_MS, attempts: 0 });
+    const delivered = await this.deps.sender.send(phone, `MyDoc: код для входа — ${code}. Действует 5 минут.`);
+    if (this.deps.demo) answer.demoCode = code;
+    else if (!delivered) throw new HttpError(503, 'Не удалось отправить код в WhatsApp. Попробуйте позже.', 'delivery_failed');
+    return answer;
+  }
+
+  /** Checks a WhatsApp code; five wrong tries burn it. */
+  private async checkCode(phone: string, rawCode: unknown) {
     const code = String(rawCode ?? '').replace(/\D/g, '');
     const otp = await this.deps.store.getOtp(phone);
     if (!otp || otp.expires_at < this.now) throw new HttpError(401, 'Код истёк. Запросите новый.', 'code_expired');
@@ -344,9 +436,17 @@ export class Gateway {
       throw new HttpError(401, 'Неверный код.', 'bad_code');
     }
     await this.deps.store.deleteOtp(phone);
-    const acc = await this.staffAccount(phone, 'doctor');
-    if (!acc || !Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
-    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links);
+  }
+
+  /** The code proves the phone; the role is the most senior account of it (a doctor can switch to patient later). */
+  async verifyCode(rawLogin: unknown, rawCode: unknown) {
+    const l = this.parseLogin(rawLogin);
+    const staff = await this.staffByLogin(l);
+    const phone = l.phone ?? staff[0]?.phone;
+    if (!phone) throw new HttpError(401, 'Код истёк. Запросите новый.', 'code_expired');
+    await this.checkCode(phone, rawCode);
+    const withAccess = staff.find((a) => Object.keys(a.links).length);
+    return withAccess ? this.staffSession(withAccess) : this.patientSession(phone);
   }
 
   // ============ auth: clinic owner ============

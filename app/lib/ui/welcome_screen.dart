@@ -6,12 +6,11 @@ import 'motion.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// First screen for a signed-out user: who are you, patient or doctor.
+/// First screen for a signed-out user. One way in for everyone: the role comes from the account.
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
 
-  void _open(BuildContext context, String role) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => LoginScreen(initialRole: role)));
+  void _open(BuildContext context) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
 
   @override
   Widget build(BuildContext context) {
@@ -44,18 +43,14 @@ class WelcomeScreen extends StatelessWidget {
                     style: T.caption.copyWith(fontSize: 15, height: 1.45),
                   ),
                   const SizedBox(height: 26),
-                  FilledButton(onPressed: () => _open(context, 'patient'), child: const Text('Я пациент')),
-                  const SizedBox(height: 10),
-                  FilledButton(
-                    onPressed: () => _open(context, 'doctor'),
-                    style: FilledButton.styleFrom(backgroundColor: Brand.surfaceAlt, foregroundColor: Brand.graphite),
-                    child: const Text('Я врач'),
-                  ),
-                  const SizedBox(height: 4),
-                  TextButton(
-                    onPressed: () => _open(context, 'manager'),
-                    style: TextButton.styleFrom(foregroundColor: Brand.slate),
-                    child: const Text('Я руководитель клиники'),
+                  FilledButton(onPressed: () => _open(context), child: const Text('Войти')),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: Text(
+                      'Один вход для пациентов, врачей и руководителей клиник',
+                      textAlign: TextAlign.center,
+                      style: T.small.copyWith(fontWeight: FontWeight.w500),
+                    ),
                   ),
                 ],
               ),

@@ -61,14 +61,17 @@ class Session {
 }
 
 class DemoAccount {
-  DemoAccount(this.role, this.phone, this.password, this.label);
+  DemoAccount(this.role, this.phone, this.password, this.label, [this.email]);
 
-  factory DemoAccount.fromJson(Json j) => DemoAccount('${j['role']}', '${j['phone']}', '${j['password']}', '${j['label']}');
+  factory DemoAccount.fromJson(Json j) => DemoAccount('${j['role']}', '${j['phone']}', '${j['password']}', '${j['label']}', _str(j['email']));
 
   final String role;
   final String phone;
   final String password;
   final String label;
+
+  /// Doctors and clinic owners may sign in with it instead of the phone.
+  final String? email;
 }
 
 class Meta {
