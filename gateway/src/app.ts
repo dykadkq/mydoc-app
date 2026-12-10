@@ -1,0 +1,172 @@
+/** HTTP routes of the gateway. Runtime-neutral: takes a Web `Request`, returns a `Response`. */
+
+import { CORS_HEADERS, HttpError, errorResponse, int, json, readJson, str } from './http.ts';
+import type { Body } from './http.ts';
+import { MyDocError } from './mydoc/api.ts';
+import type { Gateway, Session } from './service.ts';
+
+type Ctx = { req: Request; url: URL; p: string[]; gw: Gateway; session: () => Promise<Session>; body: () => Promise<Body> };
+type Route = [method: string, pattern: RegExp, handler: (ctx: Ctx) => Promise<unknown>];
+
+const n = (s: string) => {
+  const v = Number(s);
+  if (!Number.isInteger(v) || v <= 0) throw new HttpError(400, 'Неверный идентификатор.', 'validation');
+  return v;
+};
+
+const routes: Route[] = [
+  ['GET', /^\/health$/, async () => ({ ok: true })],
+  ['GET', /^\/meta$/, async ({ gw }) => gw.meta()],
+
+  // ---- auth ----
+  ['POST', /^\/auth\/patient\/login$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.patientLogin(b.phone, b.password);
+  }],
+  ['POST', /^\/auth\/patient\/password$/, async ({ gw, body }) => gw.requestPatientPassword((await body()).phone)],
+  ['POST', /^\/auth\/doctor\/login$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.doctorLogin(b.phone, b.password);
+  }],
+  ['POST', /^\/auth\/doctor\/code$/, async ({ gw, body }) => gw.requestDoctorCode((await body()).phone)],
+  ['POST', /^\/auth\/doctor\/code\/verify$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.verifyDoctorCode(b.phone, b.code);
+  }],
+  ['POST', /^\/auth\/manager\/login$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.managerLogin(b.phone, b.password);
+  }],
+  ['POST', /^\/auth\/switch-to-patient$/, async ({ gw, session }) => gw.switchToPatient(await session())],
+  ['GET', /^\/me$/, async ({ gw, session }) => gw.me(await session())],
+
+  // ---- catalogue (any signed-in user) ----
+  ['GET', /^\/clinics\/([\w-]+)\/branches$/, async ({ gw, p, session }) => {
+    await session();
+    return gw.branches(p[0]);
+  }],
+  ['GET', /^\/clinics\/([\w-]+)\/branches\/(\d+)\/services$/, async ({ gw, p, url, session }) => {
+    await session();
+    return gw.services(p[0], n(p[1]), int(url.searchParams, 'doctorId', false));
+  }],
+  ['GET', /^\/clinics\/([\w-]+)\/branches\/(\d+)\/doctors$/, async ({ gw, p, url, session }) => {
+    await session();
+    return gw.doctors(p[0], n(p[1]), int(url.searchParams, 'serviceId', false));
+  }],
+  ['GET', /^\/clinics\/([\w-]+)\/branches\/(\d+)\/slots$/, async ({ gw, p, url, session }) => {
+    await session();
+    const q = url.searchParams;
+    return gw.slots(p[0], n(p[1]), int(q, 'serviceId')!, int(q, 'doctorId')!, q.get('date') || undefined);
+  }],
+
+  // ---- patient ----
+  ['GET', /^\/patient\/clinics$/, async ({ gw, session }) => gw.patientClinics(await session())],
+  ['GET', /^\/patient\/appointments$/, async ({ gw, url, session }) =>
+    gw.patientAppointments(await session(), url.searchParams.get('scope') === 'past' ? 'past' : 'upcoming')],
+  ['POST', /^\/patient\/clinics\/([\w-]+)\/appointments$/, async ({ gw, p, req, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.book(
+      s,
+      p[0],
+      { branchId: int(b, 'branchId')!, serviceId: int(b, 'serviceId')!, doctorId: int(b, 'doctorId')!, date: str(b, 'date', { required: true }), time: str(b, 'time', { required: true }) },
+      req.headers.get('idempotency-key'),
+    );
+  }],
+  ['DELETE', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)$/, async ({ gw, p, session }) => gw.cancelByPatient(await session(), p[0], n(p[1]))],
+  ['PATCH', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.moveByPatient(s, p[0], n(p[1]), { date: str(b, 'date', { required: true }), time: str(b, 'time', { required: true }), doctorId: int(b, 'doctorId', false) });
+  }],
+  ['GET', /^\/patient\/visits$/, async ({ gw, session }) => gw.patientVisits(await session())],
+  ['GET', /^\/patient\/followups$/, async ({ gw, session }) => gw.patientFollowUps(await session())],
+  ['GET', /^\/patient\/waitlist$/, async ({ gw, session }) => gw.myWaitlist(await session())],
+  ['POST', /^\/patient\/waitlist$/, async ({ gw, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.joinWaitlist(s, {
+      clinicId: str(b, 'clinicId', { required: true }),
+      branchId: int(b, 'branchId')!,
+      doctorId: int(b, 'doctorId')!,
+      serviceId: int(b, 'serviceId')!,
+      date: str(b, 'date', { required: true }),
+    });
+  }],
+  ['DELETE', /^\/patient\/waitlist\/([\w-]+)$/, async ({ gw, p, session }) => gw.leaveWaitlist(await session(), p[0])],
+
+  // ---- doctor ----
+  ['GET', /^\/doctor\/clinics$/, async ({ gw, session }) => gw.doctorClinics(await session())],
+  ['GET', /^\/doctor\/clinics\/([\w-]+)\/schedule$/, async ({ gw, p, url, session }) =>
+    gw.doctorSchedule(await session(), p[0], url.searchParams.get('date') ?? '', int(url.searchParams, 'branchId', false))],
+  ['GET', /^\/doctor\/clinics\/([\w-]+)\/patients\/(\d+)$/, async ({ gw, p, session }) => gw.doctorPatient(await session(), p[0], n(p[1]))],
+  ['GET', /^\/doctor\/templates$/, async ({ gw, session }) => {
+    const s = await session();
+    if (s.role !== 'doctor') throw new HttpError(403, 'Доступно в режиме врача.', 'forbidden');
+    return gw.templates();
+  }],
+  ['POST', /^\/doctor\/clinics\/([\w-]+)\/protocols$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    const b = await body();
+    const values = b.values && typeof b.values === 'object' ? (b.values as Record<string, unknown>) : {};
+    return gw.saveProtocol(s, p[0], { appointmentId: int(b, 'appointmentId')!, templateId: str(b, 'templateId', { required: true }), values });
+  }],
+  // ---- clinic owner ----
+  ['GET', /^\/manager\/clinics$/, async ({ gw, session }) => gw.managerClinics(await session())],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/pulse$/, async ({ gw, p, url, session }) => {
+    const s = await session();
+    const q = url.searchParams;
+    return gw.clinicPulse(s, p[0], q.get('date') || undefined, int(q, 'branchId', false));
+  }],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/week$/, async ({ gw, p, url, session }) => {
+    const s = await session();
+    const q = url.searchParams;
+    return gw.clinicWeek(s, p[0], q.get('to') || undefined, int(q, 'branchId', false));
+  }],
+];
+
+function fromMyDoc(e: MyDocError): HttpError {
+  if (e.status === 501) return new HttpError(501, e.message, 'not_supported');
+  if (e.status === 409) return new HttpError(409, e.message, 'conflict');
+  if (e.status === 400 || e.status === 422) return new HttpError(422, e.message, 'rejected');
+  if (e.status === 403 || e.status === 404) return new HttpError(e.status, e.message, e.status === 403 ? 'forbidden' : 'not_found');
+  if (e.status === 503) return new HttpError(503, e.message, 'mydoc_unavailable');
+  return new HttpError(502, e.message, 'mydoc_error');
+}
+
+/** Strips the function prefix: "/api/..." on Supabase, "/functions/v1/api/..." behind some proxies. */
+function routePath(url: URL): string {
+  return url.pathname.replace(/^\/(functions\/v1\/)?api(?=\/|$)/, '').replace(/\/+$/, '') || '/';
+}
+
+export function createHandler(gw: Gateway, ready: () => Promise<void> = () => Promise.resolve()) {
+  return async (req: Request): Promise<Response> => {
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+    try {
+      await ready();
+      const url = new URL(req.url);
+      const path = routePath(url);
+      let matchedPath = false;
+      for (const [method, pattern, handler] of routes) {
+        const m = path.match(pattern);
+        if (!m) continue;
+        matchedPath = true;
+        if (method !== req.method) continue;
+        let cachedBody: Body | undefined;
+        let cachedSession: Session | undefined;
+        const ctx: Ctx = {
+          req,
+          url,
+          p: m.slice(1),
+          gw,
+          body: async () => (cachedBody ??= await readJson(req)),
+          session: async () => (cachedSession ??= await gw.authenticate(req.headers.get('authorization'))),
+        };
+        return json(await handler(ctx));
+      }
+      throw matchedPath ? new HttpError(405, 'Метод не поддерживается.', 'method_not_allowed') : new HttpError(404, 'Маршрут не найден.', 'not_found');
+    } catch (e) {
+      return errorResponse(e instanceof MyDocError ? fromMyDoc(e) : e);
+    }
+  };
+}

@@ -1,0 +1,1098 @@
+/**
+ * Business logic of the gateway. Every rule about who may see or change what lives here:
+ * a patient only ever reaches their own MyDoc card (ids come from the signed session,
+ * never from the request), a doctor only reaches clinics and patients they work with.
+ */
+
+import type { MyDocApi, RawBranch, RawJournal, RawPatient, RawSeeing, RawService, RawSlot } from './mydoc/api.ts';
+import { HttpError } from './http.ts';
+import type { AccountStore, Role } from './store.ts';
+import type { MessageSender } from './sender.ts';
+import type { WaitEntry, WaitlistStore } from './waitlist.ts';
+import { dayPulse, weekPulse } from './pulse.ts';
+import type { People } from './pulse.ts';
+import { TEMPLATES, buildDetails, findTemplate } from './templates.ts';
+import { hashPassword, maskPhone, normPhone, randomDigits, randomPassword, sha256Hex, signToken, verifyPassword, verifyToken } from './crypto.ts';
+import { addDays, ageOn, isDate, isTime, localDayStartTs, nowLocalSec, secToHHMM, toRuDate, todayLocal, tsToLocalDate, tsToLocalTime } from './time.ts';
+
+export type ClinicRuntime = { id: string; name: string; api: MyDocApi; countryId: number; sourceId: number };
+
+export type Session = { v: 1; role: Role; phone: string; name: string; links: Record<string, number>; exp: number };
+
+export type Deps = {
+  clinics: ClinicRuntime[];
+  store: AccountStore;
+  waitlist: WaitlistStore;
+  sender: MessageSender;
+  secret: string;
+  demo: boolean;
+  now: () => number;
+  /** Patients may cancel or move a visit until this many hours before it. */
+  cancelMinHours: number;
+  sessionTtlSec: number;
+  demoAccounts: { role: Role; phone: string; password: string; label: string }[];
+};
+
+const STATUS: Record<number, [string, string]> = {
+  1: ['waiting', 'Ожидает приёма'],
+  2: ['arrived', 'Приём состоялся'],
+  3: ['no_show', 'Неявка'],
+  4: ['confirmed', 'Подтверждена'],
+  5: ['prepaid', 'Предоплачена'],
+};
+
+const SLOT_STEP_SEC = 15 * 60;
+const MAX_LOGIN_FAILS = 5;
+const LOCK_MS = 10 * 60 * 1000;
+const CODE_TTL_MS = 5 * 60 * 1000;
+const RESEND_MS = 60 * 1000;
+/** Waiting-list requests one patient may keep at a time, and how far ahead. */
+const MAX_WAITS = 5;
+const WAIT_HORIZON_DAYS = 60;
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+type Dict = { branches: Map<number, RawBranch>; services: Map<number, RawService>; staff: Map<number, string>; photos: Map<number, string | null> };
+
+export type AppointmentDto = {
+  id: number;
+  clinicId: string;
+  clinicName: string;
+  branchId: number;
+  branchName: string;
+  date: string;
+  timeFrom: string;
+  timeTo: string;
+  doctorId: number;
+  doctorName: string;
+  doctorPhoto: string | null;
+  services: { id: number; name: string; price: number }[];
+  total: number;
+  status: string;
+  statusLabel: string;
+  isPast: boolean;
+  canChange: boolean;
+  patient?: { id: number; fio: string; age: number | null };
+};
+
+export type VisitDto = {
+  id: number;
+  clinicId: string;
+  clinicName: string;
+  branchName: string;
+  date: string;
+  doctorName: string;
+  appointmentId: number | null;
+  services: string[];
+  sections: { title: string; text: string }[];
+};
+
+/** MyDoc protocol data may arrive as HTML or JSON; the app wants plain text. */
+export function cleanText(data: string | null): string {
+  if (!data) return '';
+  const s = data.trim();
+  if (s.startsWith('{') || s.startsWith('[')) {
+    try {
+      const v = JSON.parse(s);
+      if (Array.isArray(v)) return v.map((x) => (typeof x === 'object' ? Object.values(x ?? {}).join(': ') : String(x))).join('\n');
+      if (v && typeof v === 'object') return Object.entries(v).map(([k, val]) => `${k}: ${val}`).join('\n');
+    } catch {
+      // not JSON, keep going
+    }
+  }
+  return s
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h\d)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Start times inside free windows: the window start, then every 15 minutes while the visit still fits. */
+/** "16 декабря" */
+function ruDayMonth(date: string): string {
+  const [, m, d] = date.split('-').map(Number);
+  return `${d} ${MONTHS_GEN[m - 1]}`;
+}
+
+/** "Петрова О. Н." */
+function shortFio(fio: string): string {
+  const [last, ...rest] = fio.trim().split(/\s+/);
+  return [last, ...rest.map((x) => `${x[0]}.`)].join(' ');
+}
+
+/**
+ * The repeat-visit date a doctor wrote in a protocol: "Повторный приём: 16.12.2026" (the consultation
+ * template writes it this way; "повторная явка", "повторный осмотр" written by hand work too).
+ */
+export function nextVisitDate(v: RawSeeing): string | null {
+  const re = /повторн\S*\s+(?:при[её]м|визит|явк\S*|осмотр|консультаци\S*)\s*[:\-–—]?\s*(\d{1,2})\.(\d{1,2})\.(\d{4})/i;
+  for (const d of v.details) {
+    const m = cleanText(d.data).match(re);
+    if (!m) continue;
+    const date = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    if (isDate(date)) return date;
+  }
+  return null;
+}
+
+export function startTimes(slots: RawSlot[], durationSec: number, minStartSec: number): string[] {
+  const out: string[] = [];
+  for (const w of slots) {
+    let t = Math.ceil(Math.max(w.from, minStartSec) / 300) * 300;
+    while (t + durationSec <= w.to) {
+      out.push(secToHHMM(t));
+      t += SLOT_STEP_SEC;
+    }
+  }
+  return [...new Set(out)].sort();
+}
+
+export class Gateway {
+  readonly deps: Deps;
+  private idem = new Map<string, { exp: number; value: unknown }>();
+  private fails = new Map<string, { count: number; until: number }>();
+  private lastSend = new Map<string, number>();
+
+  constructor(deps: Deps) {
+    this.deps = deps;
+  }
+
+  private get now() {
+    return this.deps.now();
+  }
+
+  clinic(id: string): ClinicRuntime {
+    const c = this.deps.clinics.find((x) => x.id === id);
+    if (!c) throw new HttpError(404, 'Клиника не найдена.', 'not_found');
+    return c;
+  }
+
+  meta() {
+    return {
+      demo: this.deps.demo,
+      delivery: this.deps.sender.channel,
+      clinics: this.deps.clinics.map((c) => ({ id: c.id, name: c.name, mode: c.api.mode })),
+      /** Test logins, shown on the login screen only in demo mode and only for demo clinics. */
+      demoAccounts: this.deps.demo ? this.deps.demoAccounts : [],
+    };
+  }
+
+  // ============ sessions ============
+
+  private async issue(role: Role, phone: string, name: string, links: Record<string, number>) {
+    const exp = Math.floor(this.now / 1000) + this.deps.sessionTtlSec;
+    const session: Session = { v: 1, role, phone, name, links, exp };
+    return {
+      token: await signToken(session, this.deps.secret),
+      expiresAt: new Date(exp * 1000).toISOString(),
+      role,
+      name,
+      clinics: Object.keys(links).map((id) => ({ id, name: this.clinic(id).name })),
+    };
+  }
+
+  async authenticate(header: string | null): Promise<Session> {
+    const token = (header ?? '').replace(/^Bearer\s+/i, '').trim();
+    if (!token) throw new HttpError(401, 'Нужно войти в приложение.', 'unauthorized');
+    const s = await verifyToken<Session>(token, this.deps.secret, this.now);
+    if (!s || s.v !== 1) throw new HttpError(401, 'Сессия истекла. Войдите снова.', 'session_expired');
+    return s;
+  }
+
+  private checkLock(key: string) {
+    const f = this.fails.get(key);
+    if (f && f.until > this.now) {
+      throw new HttpError(429, `Слишком много попыток. Попробуйте через ${Math.ceil((f.until - this.now) / 60000)} мин.`, 'locked');
+    }
+  }
+
+  private registerFail(key: string) {
+    const f = this.fails.get(key) ?? { count: 0, until: 0 };
+    f.count++;
+    if (f.count >= MAX_LOGIN_FAILS) {
+      f.until = this.now + LOCK_MS;
+      f.count = 0;
+    }
+    this.fails.set(key, f);
+  }
+
+  private throttleSend(key: string) {
+    const last = this.lastSend.get(key) ?? 0;
+    if (this.now - last < RESEND_MS) {
+      throw new HttpError(429, `Повторная отправка через ${Math.ceil((RESEND_MS - (this.now - last)) / 1000)} с.`, 'too_soon');
+    }
+    this.lastSend.set(key, this.now);
+  }
+
+  private phoneOrFail(raw: unknown): string {
+    const phone = normPhone(raw);
+    if (!/^7\d{10}$/.test(phone)) throw new HttpError(400, 'Введите номер телефона в формате +7 XXX XXX XX XX.', 'validation');
+    return phone;
+  }
+
+  /** Finds the patient's cards in every connected clinic by the WhatsApp phone number. */
+  private async findPatientCards(phone: string): Promise<Map<string, RawPatient>> {
+    const cards = new Map<string, RawPatient>();
+    for (const c of this.deps.clinics) {
+      try {
+        const list = await c.api.patients({ phone });
+        const match = list.filter((p) => normPhone(p.phone) === phone).sort((a, b) => (b.online_access ?? 1) - (a.online_access ?? 1))[0];
+        if (match) cards.set(c.id, match);
+      } catch (e) {
+        console.error(`patients lookup failed for clinic ${c.id}`, e);
+      }
+    }
+    return cards;
+  }
+
+  private linksOf(cards: Map<string, RawPatient>): Record<string, number> {
+    return Object.fromEntries([...cards].map(([id, p]) => [id, p.id]));
+  }
+
+  // ============ auth: patient ============
+
+  async patientLogin(rawPhone: unknown, password: unknown) {
+    const phone = this.phoneOrFail(rawPhone);
+    const key = `patient:${phone}`;
+    this.checkLock(key);
+    const acc = await this.deps.store.get(phone, 'patient');
+    if (!acc || !(await verifyPassword(String(password ?? ''), acc.password_hash))) {
+      this.registerFail(key);
+      throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
+    }
+    const cards = await this.findPatientCards(phone);
+    if (!cards.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
+    this.fails.delete(key);
+    const name = [...cards.values()][0].fio;
+    return this.issue('patient', phone, name, this.linksOf(cards));
+  }
+
+  /**
+   * Issues a new password and sends it to WhatsApp. The answer is the same whether the number is known or not,
+   * so the endpoint cannot be used to check who is a patient. In demo mode the password is returned for the demo.
+   */
+  async requestPatientPassword(rawPhone: unknown) {
+    const phone = this.phoneOrFail(rawPhone);
+    this.throttleSend(`pw:${phone}`);
+    const cards = await this.findPatientCards(phone);
+    const answer: { sent: boolean; channel: string; demoPassword?: string } = { sent: true, channel: this.deps.sender.channel };
+    if (!cards.size) return answer;
+    // Documented test logins must keep working for every reviewer: never rotate them.
+    const documented = this.deps.demo ? this.deps.demoAccounts.find((a) => a.role === 'patient' && a.phone === phone) : undefined;
+    if (documented) return { ...answer, demoPassword: documented.password };
+    const password = randomPassword(8);
+    await this.deps.store.put({ phone, role: 'patient', password_hash: await hashPassword(password), links: {}, display_name: [...cards.values()][0].fio });
+    const delivered = await this.deps.sender.send(phone, `MyDoc: ваш пароль для входа в приложение — ${password}. Никому его не сообщайте.`);
+    if (this.deps.demo) answer.demoPassword = password;
+    else if (!delivered) throw new HttpError(503, 'Не удалось отправить сообщение в WhatsApp. Попробуйте позже.', 'delivery_failed');
+    return answer;
+  }
+
+  // ============ auth: doctor ============
+
+  private async staffAccount(phone: string, role: 'doctor' | 'manager') {
+    const acc = await this.deps.store.get(phone, role);
+    if (!acc) return null;
+    const links = Object.fromEntries(Object.entries(acc.links).filter(([id]) => this.deps.clinics.some((c) => c.id === id)));
+    return { ...acc, links };
+  }
+
+  async doctorLogin(rawPhone: unknown, password: unknown) {
+    const phone = this.phoneOrFail(rawPhone);
+    const key = `doctor:${phone}`;
+    this.checkLock(key);
+    const acc = await this.staffAccount(phone, 'doctor');
+    if (!acc || !(await verifyPassword(String(password ?? ''), acc.password_hash))) {
+      this.registerFail(key);
+      throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
+    }
+    if (!Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
+    this.fails.delete(key);
+    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links);
+  }
+
+  async requestDoctorCode(rawPhone: unknown) {
+    const phone = this.phoneOrFail(rawPhone);
+    this.throttleSend(`otp:${phone}`);
+    const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
+    const acc = await this.staffAccount(phone, 'doctor');
+    if (!acc) return answer;
+    const code = randomDigits(6);
+    await this.deps.store.putOtp({ phone, code_hash: await sha256Hex(`${phone}:${code}:${this.deps.secret}`), expires_at: this.now + CODE_TTL_MS, attempts: 0 });
+    const delivered = await this.deps.sender.send(phone, `MyDoc: код для входа — ${code}. Действует 5 минут.`);
+    if (this.deps.demo) answer.demoCode = code;
+    else if (!delivered) throw new HttpError(503, 'Не удалось отправить код в WhatsApp. Попробуйте позже.', 'delivery_failed');
+    return answer;
+  }
+
+  async verifyDoctorCode(rawPhone: unknown, rawCode: unknown) {
+    const phone = this.phoneOrFail(rawPhone);
+    const code = String(rawCode ?? '').replace(/\D/g, '');
+    const otp = await this.deps.store.getOtp(phone);
+    if (!otp || otp.expires_at < this.now) throw new HttpError(401, 'Код истёк. Запросите новый.', 'code_expired');
+    if (otp.attempts >= 5) {
+      await this.deps.store.deleteOtp(phone);
+      throw new HttpError(429, 'Слишком много попыток. Запросите новый код.', 'locked');
+    }
+    if (otp.code_hash !== (await sha256Hex(`${phone}:${code}:${this.deps.secret}`))) {
+      await this.deps.store.putOtp({ ...otp, attempts: otp.attempts + 1 });
+      throw new HttpError(401, 'Неверный код.', 'bad_code');
+    }
+    await this.deps.store.deleteOtp(phone);
+    const acc = await this.staffAccount(phone, 'doctor');
+    if (!acc || !Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
+    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links);
+  }
+
+  // ============ auth: clinic owner ============
+
+  /** Owners and managers see the numbers of their clinics; they get no access to patient cards. */
+  async managerLogin(rawPhone: unknown, password: unknown) {
+    const phone = this.phoneOrFail(rawPhone);
+    const key = `manager:${phone}`;
+    this.checkLock(key);
+    const acc = await this.staffAccount(phone, 'manager');
+    if (!acc || !(await verifyPassword(String(password ?? ''), acc.password_hash))) {
+      this.registerFail(key);
+      throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
+    }
+    if (!Object.keys(acc.links).length) throw new HttpError(403, 'Нет доступа ни к одной клинике.', 'no_access');
+    this.fails.delete(key);
+    return this.issue('manager', phone, acc.display_name ?? 'Руководитель', acc.links);
+  }
+
+  /** A doctor who is also a patient switches roles without a second password. The reverse needs the doctor login. */
+  async switchToPatient(s: Session) {
+    if (s.role !== 'doctor') throw new HttpError(403, 'Чтобы войти как врач, используйте вход врача.', 'forbidden');
+    const cards = await this.findPatientCards(s.phone);
+    if (!cards.size) throw new HttpError(404, 'Карточка пациента с вашим номером не найдена.', 'no_card');
+    return this.issue('patient', s.phone, [...cards.values()][0].fio, this.linksOf(cards));
+  }
+
+  async me(s: Session) {
+    let canSwitchToPatient = false;
+    if (s.role === 'doctor') canSwitchToPatient = (await this.findPatientCards(s.phone)).size > 0;
+    return {
+      role: s.role,
+      name: s.name,
+      phone: maskPhone(s.phone),
+      clinics: Object.keys(s.links)
+        .filter((id) => this.deps.clinics.some((c) => c.id === id))
+        .map((id) => ({ id, name: this.clinic(id).name, mode: this.clinic(id).api.mode })),
+      canSwitchToPatient,
+    };
+  }
+
+  // ============ shared lookups ============
+
+  private async dict(c: ClinicRuntime, branchIds: number[]): Promise<Dict> {
+    const branches = new Map((await c.api.branches()).map((b) => [b.id, b]));
+    const services = new Map<number, RawService>();
+    const staff = new Map<number, string>();
+    const photos = new Map<number, string | null>();
+    for (const b of [...new Set(branchIds)]) {
+      for (const s of await c.api.services({ branch_id: b })) services.set(s.id, s);
+      for (const u of await c.api.users({ branch_id: b })) staff.set(u.id, u.fullname);
+      // Photos come with the online-booking staff list; a doctor hidden from online booking simply has none.
+      for (const m of await c.api.bookingStaff({ branch_id: b }).catch(() => [])) if (m.photo) photos.set(m.id, m.photo);
+    }
+    return { branches, services, staff, photos };
+  }
+
+  private toAppointment(c: ClinicRuntime, j: RawJournal, d: Dict, patient?: RawPatient): AppointmentDto {
+    const active = j.rec_status === 1;
+    const [status, statusLabel] = active ? (STATUS[j.status] ?? ['unknown', 'Статус уточняется']) : ['cancelled', 'Отменена'];
+    const services = j.details
+      .filter((x) => x.detail_status !== 0)
+      .map((x) => ({ id: x.service_id, name: d.services.get(x.service_id)?.name ?? `Услуга №${x.service_id}`, price: Number(x.cost) || 0 }));
+    const isPast = j.timeto * 1000 < this.now;
+    const canChange = active && !isPast && [1, 4, 5].includes(j.status) && j.timefrom * 1000 - this.now > this.deps.cancelMinHours * 3600 * 1000;
+    const today = todayLocal(this.now);
+    return {
+      id: j.id,
+      clinicId: c.id,
+      clinicName: c.name,
+      branchId: j.branch_id,
+      branchName: d.branches.get(j.branch_id)?.name ?? `Филиал №${j.branch_id}`,
+      date: tsToLocalDate(j.timefrom),
+      timeFrom: tsToLocalTime(j.timefrom),
+      timeTo: tsToLocalTime(j.timeto),
+      doctorId: j.master_id,
+      doctorName: d.staff.get(j.master_id) ?? `Врач №${j.master_id}`,
+      doctorPhoto: d.photos.get(j.master_id) ?? null,
+      services,
+      total: services.reduce((a, x) => a + x.price, 0),
+      status,
+      statusLabel,
+      isPast,
+      canChange,
+      ...(patient ? { patient: { id: patient.id, fio: patient.fio, age: ageOn(patient.dob, today) } } : {}),
+    };
+  }
+
+  private toVisit(c: ClinicRuntime, v: RawSeeing, d: Dict, journal: RawJournal[]): VisitDto {
+    const j = v.token ? journal.find((x) => x.token && x.token === v.token) : undefined;
+    return {
+      id: v.id,
+      clinicId: c.id,
+      clinicName: c.name,
+      branchName: d.branches.get(v.branch_id)?.name ?? `Филиал №${v.branch_id}`,
+      date: tsToLocalDate(j ? j.timefrom : v.create_date),
+      doctorName: d.staff.get(v.user_id) ?? `Врач №${v.user_id}`,
+      appointmentId: j?.id ?? null,
+      services: j ? j.details.map((x) => d.services.get(x.service_id)?.name ?? `Услуга №${x.service_id}`) : [],
+      sections: [...v.details].sort((a, b) => a.group_num - b.group_num).map((x) => ({ title: x.group_name, text: cleanText(x.data) })).filter((x) => x.text),
+    };
+  }
+
+  // ============ catalogue & booking (patient) ============
+
+  async patientClinics(s: Session) {
+    return this.deps.clinics.map((c) => ({ id: c.id, name: c.name, mode: c.api.mode, hasCard: s.links[c.id] !== undefined }));
+  }
+
+  async branches(clinicId: string) {
+    const c = this.clinic(clinicId);
+    return (await c.api.branches()).map((b) => ({ id: b.id, name: b.name, shortName: b.short_name ?? null }));
+  }
+
+  /** Online-bookable services of a branch; with `doctorId`, only the ones this doctor provides. */
+  async services(clinicId: string, branchId: number, doctorId?: number) {
+    const c = this.clinic(clinicId);
+    const r = await c.api.bookingServices({ branch_id: branchId, staff_id: doctorId });
+    const cats = new Map(r.categories.map((x) => [x.id, x.name]));
+    return r.services
+      .filter((x) => x.status !== 0)
+      .map((x) => ({
+        id: x.id,
+        name: x.name,
+        categoryId: x.cat_id,
+        categoryName: cats.get(x.cat_id) ?? 'Другое',
+        price: x.cost,
+        priceFrom: x.minCost,
+        priceTo: x.maxCost,
+        durationMin: Math.round(x.duration / 60),
+        firstDate: x.first_date,
+      }));
+  }
+
+  async doctors(clinicId: string, branchId: number, serviceId?: number) {
+    const c = this.clinic(clinicId);
+    const list = await c.api.bookingStaff({ branch_id: branchId, service_ids: serviceId ? String(serviceId) : undefined });
+    return list.map((m) => ({
+      id: m.id,
+      name: m.fullname,
+      position: m.position ?? '',
+      photo: m.photo,
+      rating: m.rating,
+      reviewsCount: m.reviews_count,
+      price: m.cost,
+      durationMin: m.duration ? Math.round(m.duration / 60) : null,
+    }));
+  }
+
+  async slots(clinicId: string, branchId: number, serviceId: number, doctorId: number, date?: string) {
+    if (date && !isDate(date)) throw new HttpError(400, 'Дата в формате ГГГГ-ММ-ДД.', 'validation');
+    const c = this.clinic(clinicId);
+    const r = await c.api.availability({ branch_id: branchId, service_ids: String(serviceId), staff_id: doctorId, datetime: date });
+    let duration = r.min_duration ?? 0;
+    if (!duration) {
+      const svc = (await c.api.services({ branch_id: branchId, id: serviceId }))[0];
+      duration = (svc?.duration ?? 30) * 60;
+    }
+    const today = todayLocal(this.now);
+    const minStart = r.date === today ? nowLocalSec(this.now) + 15 * 60 : 0;
+    const times = r.date && r.date >= today ? startTimes(r.slots, duration, minStart) : [];
+    // No time on a day the doctor still works = booked out: the app offers the waiting list there.
+    let full = false;
+    if (!times.length && r.date && r.date >= today) {
+      const nowTs = Math.floor(this.now / 1000);
+      const shifts = await c.api.worktime({ user_id: doctorId, day: localDayStartTs(r.date), branch_id: branchId }).catch(() => []);
+      full = shifts.some((w) => (w.user_id === doctorId || w.doc_id === doctorId) && w.time_to > nowTs + 15 * 60);
+    }
+    return {
+      date: r.date,
+      durationMin: Math.round(duration / 60),
+      times,
+      full,
+      availableDates: r.available_dates.filter((d) => d >= today),
+    };
+  }
+
+  private remember(key: string | null, value: unknown) {
+    if (key) this.idem.set(key, { exp: this.now + 10 * 60 * 1000, value });
+    for (const [k, v] of this.idem) if (v.exp < this.now) this.idem.delete(k);
+  }
+
+  /**
+   * Books a visit. A patient without a card in this clinic is registered from their card in another clinic
+   * (MyDoc matches by IIN, so no duplicate is created). A repeated request with the same Idempotency-Key
+   * returns the first result instead of booking twice.
+   */
+  async book(s: Session, clinicId: string, b: { branchId: number; serviceId: number; doctorId: number; date: string; time: string }, idemKey: string | null) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Запись доступна в режиме пациента.', 'forbidden');
+    const key = idemKey ? `${s.phone}:${clinicId}:${idemKey}` : null;
+    const seen = key ? this.idem.get(key) : undefined;
+    if (seen && seen.exp > this.now) return seen.value;
+    if (!isDate(b.date) || !isTime(b.time)) throw new HttpError(400, 'Неверная дата или время.', 'validation');
+
+    const c = this.clinic(clinicId);
+    let patientId = s.links[clinicId];
+    let card: RawPatient | undefined;
+    if (patientId === undefined) {
+      const cards = await this.findPatientCards(s.phone);
+      card = cards.get(clinicId) ?? [...cards.values()][0];
+      if (!card) throw new HttpError(403, 'Карточка пациента не найдена.', 'no_card');
+      if (cards.get(clinicId)) patientId = card.id;
+    }
+    const base = {
+      branch_id: b.branchId,
+      master_id: b.doctorId,
+      service_ids: String(b.serviceId),
+      day: b.date,
+      time_from: b.time,
+      country_id: c.countryId,
+      source: c.sourceId,
+    };
+    const body =
+      patientId !== undefined
+        ? { ...base, cl_id: patientId }
+        : {
+            ...base,
+            cl_name: card!.fio,
+            cl_dob: card!.dob ? toRuDate(card!.dob) : '',
+            cl_sex: String(card!.sex ?? ''),
+            cl_phone: s.phone,
+            cl_resident: card!.iin ? 1 : 0,
+            ...(card!.iin ? { cl_iin: card!.iin } : {}),
+            cl_need_update: 0,
+          };
+    const created = await c.api.createAppointment(body);
+    const links = { ...s.links, [clinicId]: created.patient_id };
+    const [j] = await c.api.journal({ id: created.id });
+    const d = await this.dict(c, [b.branchId]);
+    const appointment = j
+      ? this.toAppointment(c, j, d)
+      : {
+          id: created.id,
+          clinicId,
+          clinicName: c.name,
+          branchId: b.branchId,
+          branchName: d.branches.get(b.branchId)?.name ?? '',
+          date: created.day,
+          timeFrom: created.time_from,
+          timeTo: created.time_to,
+          doctorId: created.master_id,
+          doctorName: d.staff.get(created.master_id) ?? '',
+          doctorPhoto: d.photos.get(created.master_id) ?? null,
+          services: [{ id: b.serviceId, name: d.services.get(b.serviceId)?.name ?? '', price: created.total_cost }],
+          total: created.total_cost,
+          status: 'waiting',
+          statusLabel: STATUS[1][1],
+          isPast: false,
+          canChange: true,
+        };
+    const result = {
+      appointment,
+      session: s.links[clinicId] === undefined ? await this.issue('patient', s.phone, s.name, links) : null,
+    };
+    this.remember(key, result);
+    await this.dropWaits(s.phone, clinicId, b.doctorId, b.date);
+    return result;
+  }
+
+  async patientAppointments(s: Session, scope: 'upcoming' | 'past') {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    const out: AppointmentDto[] = [];
+    for (const [clinicId, patientId] of Object.entries(s.links)) {
+      const c = this.deps.clinics.find((x) => x.id === clinicId);
+      if (!c) continue;
+      const journal = (await c.api.journal({ patient_id: patientId })).filter((j) => j.patient_id === patientId);
+      const d = await this.dict(c, journal.map((j) => j.branch_id));
+      out.push(...journal.map((j) => this.toAppointment(c, j, d)));
+    }
+    const upcoming = (a: AppointmentDto) => !a.isPast && a.status !== 'cancelled';
+    return scope === 'upcoming'
+      ? out.filter(upcoming).sort((a, b) => (a.date + a.timeFrom).localeCompare(b.date + b.timeFrom))
+      : out.filter((a) => !upcoming(a)).sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom));
+  }
+
+  private async ownAppointment(s: Session, clinicId: string, id: number): Promise<{ c: ClinicRuntime; j: RawJournal }> {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    const c = this.clinic(clinicId);
+    const [j] = await c.api.journal({ id });
+    if (!j || s.links[clinicId] === undefined || j.patient_id !== s.links[clinicId]) throw new HttpError(404, 'Запись не найдена.', 'not_found');
+    return { c, j };
+  }
+
+  async cancelByPatient(s: Session, clinicId: string, id: number) {
+    const { c, j } = await this.ownAppointment(s, clinicId, id);
+    const d = await this.dict(c, [j.branch_id]);
+    if (!this.toAppointment(c, j, d).canChange) {
+      throw new HttpError(409, `Отменить запись можно не позднее чем за ${this.deps.cancelMinHours} ч до приёма. Позвоните в клинику.`, 'too_late');
+    }
+    await c.api.cancelAppointment(id, { branch_id: j.branch_id, comment: 'Отменено пациентом в мобильном приложении' });
+    const waitlistNotified = await this.notifyWaitlist(c, j, s.phone);
+    return { id, status: 'cancelled', waitlistNotified };
+  }
+
+  async moveByPatient(s: Session, clinicId: string, id: number, b: { date: string; time: string; doctorId?: number }) {
+    if (!isDate(b.date) || !isTime(b.time)) throw new HttpError(400, 'Неверная дата или время.', 'validation');
+    const { c, j } = await this.ownAppointment(s, clinicId, id);
+    const d = await this.dict(c, [j.branch_id]);
+    if (!this.toAppointment(c, j, d).canChange) {
+      throw new HttpError(409, `Перенести запись можно не позднее чем за ${this.deps.cancelMinHours} ч до приёма.`, 'too_late');
+    }
+    await c.api.moveAppointment(id, {
+      day: b.date,
+      time_from: b.time,
+      master_id: b.doctorId ?? j.master_id,
+      service_ids: j.details.filter((x) => x.detail_status !== 0).map((x) => x.service_id).join(','),
+    });
+    const [moved] = await c.api.journal({ id });
+    await this.notifyWaitlist(c, j, s.phone);
+    await this.dropWaits(s.phone, clinicId, b.doctorId ?? j.master_id, b.date);
+    return this.toAppointment(c, moved ?? j, d);
+  }
+
+  async patientVisits(s: Session) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    const out: VisitDto[] = [];
+    for (const [clinicId, patientId] of Object.entries(s.links)) {
+      const c = this.deps.clinics.find((x) => x.id === clinicId);
+      if (!c) continue;
+      const visits = (await c.api.patientSeeing({ patient_id: patientId })).filter((v) => v.patient_id === patientId);
+      if (!visits.length) continue;
+      const journal = await c.api.journal({ patient_id: patientId });
+      const d = await this.dict(c, [...visits.map((v) => v.branch_id), ...journal.map((j) => j.branch_id)]);
+      out.push(...visits.map((v) => this.toVisit(c, v, d, journal)));
+    }
+    return out.sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  // ============ repeat visits (patient) ============
+
+  /** The service to offer for a repeat visit: a "Повторный …" one of this doctor, else the service of the first visit. */
+  private async followUpService(c: ClinicRuntime, branchId: number, doctorId: number, source?: RawJournal) {
+    const list = await this.services(c.id, branchId, doctorId);
+    const repeat = list.find((x) => /повторн/i.test(x.name));
+    const original = source ? list.find((x) => source.details.some((d) => d.service_id === x.id)) : undefined;
+    return repeat ?? original ?? list[0] ?? null;
+  }
+
+  /** Free start times on `date` or, when that day is full, on the nearest later day with time. */
+  private async timesFrom(c: ClinicRuntime, branchId: number, serviceId: number, doctorId: number, date: string) {
+    const first = await this.slots(c.id, branchId, serviceId, doctorId, date);
+    if (first.date === date && first.times.length) return { date, times: first.times };
+    const next = first.availableDates.find((x) => x > date);
+    if (!next) return { date, times: [] as string[] };
+    const r = await this.slots(c.id, branchId, serviceId, doctorId, next);
+    return { date: next, times: r.times };
+  }
+
+  /**
+   * Repeat visits recommended in protocols ("Повторный приём: dd.mm.yyyy") that the patient has not booked yet.
+   * Each comes with free times of that day, so the app books it in one tap.
+   */
+  async patientFollowUps(s: Session) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    const today = todayLocal(this.now);
+    const out = [];
+    for (const [clinicId, patientId] of Object.entries(s.links)) {
+      const c = this.deps.clinics.find((x) => x.id === clinicId);
+      if (!c) continue;
+      const visits = (await c.api.patientSeeing({ patient_id: patientId })).filter((v) => v.patient_id === patientId);
+      // The newest recommendation of each doctor; very old ones are not worth a reminder.
+      const latest = new Map<number, { v: RawSeeing; date: string }>();
+      for (const v of [...visits].sort((a, b) => b.create_date - a.create_date)) {
+        const date = nextVisitDate(v);
+        if (date && date >= addDays(today, -30) && !latest.has(v.user_id)) latest.set(v.user_id, { v, date });
+      }
+      if (!latest.size) continue;
+      const journal = (await c.api.journal({ patient_id: patientId })).filter((j) => j.patient_id === patientId);
+      const d = await this.dict(c, [...[...latest.values()].map((x) => x.v.branch_id), ...journal.map((j) => j.branch_id)]);
+      for (const { v, date } of latest.values()) {
+        const source = v.token ? journal.find((j) => j.token === v.token) : undefined;
+        const visitDate = source ? tsToLocalDate(source.timefrom) : tsToLocalDate(v.create_date);
+        const booked = journal.some((j) => j.master_id === v.user_id && j.rec_status === 1 && j.status !== 3 && tsToLocalDate(j.timefrom) > visitDate);
+        if (booked) continue;
+        const branchId = source?.branch_id ?? v.branch_id;
+        const service = await this.followUpService(c, branchId, v.user_id, source);
+        if (!service) continue;
+        const doctor = (await this.doctors(c.id, branchId)).find((x) => x.id === v.user_id);
+        const slot = await this.timesFrom(c, branchId, service.id, v.user_id, date < today ? today : date).catch(() => ({ date, times: [] as string[] }));
+        out.push({
+          id: `${c.id}:${v.id}`,
+          clinicId: c.id,
+          clinicName: c.name,
+          branchId,
+          branchName: d.branches.get(branchId)?.name ?? '',
+          doctorId: v.user_id,
+          doctorName: doctor?.name ?? d.staff.get(v.user_id) ?? `Врач №${v.user_id}`,
+          doctorPosition: doctor?.position ?? '',
+          doctorPhoto: doctor?.photo ?? null,
+          serviceId: service.id,
+          serviceName: service.name,
+          price: service.price,
+          durationMin: service.durationMin,
+          visitDate,
+          recommendedDate: date,
+          overdue: date < today,
+          slotDate: slot.date,
+          times: slot.times.slice(0, 4),
+        });
+      }
+    }
+    return out.sort((a, b) => a.recommendedDate.localeCompare(b.recommendedDate));
+  }
+
+  // ============ waiting list (patient) ============
+
+  private purgedOn = '';
+
+  private async waitViews(entries: WaitEntry[]) {
+    const doctors = new Map<string, Awaited<ReturnType<Gateway['doctors']>>>();
+    const services = new Map<string, Awaited<ReturnType<Gateway['services']>>>();
+    const out = [];
+    for (const e of entries) {
+      const c = this.deps.clinics.find((x) => x.id === e.clinic_id);
+      if (!c) continue;
+      const bk = `${c.id}:${e.branch_id}`;
+      if (!doctors.has(bk)) doctors.set(bk, await this.doctors(c.id, e.branch_id).catch(() => []));
+      const sk = `${bk}:${e.doctor_id}`;
+      if (!services.has(sk)) services.set(sk, await this.services(c.id, e.branch_id, e.doctor_id).catch(() => []));
+      const doc = doctors.get(bk)!.find((x) => x.id === e.doctor_id);
+      const svc = services.get(sk)!.find((x) => x.id === e.service_id);
+      let times: string[] = [];
+      try {
+        const r = await this.slots(c.id, e.branch_id, e.service_id, e.doctor_id, e.date);
+        if (r.date === e.date) times = r.times;
+      } catch {
+        // The doctor or the service may be gone from online booking: the request just keeps waiting.
+      }
+      out.push({
+        id: e.id,
+        clinicId: c.id,
+        clinicName: c.name,
+        branchId: e.branch_id,
+        doctorId: e.doctor_id,
+        doctorName: doc?.name ?? `Врач №${e.doctor_id}`,
+        doctorPosition: doc?.position ?? '',
+        doctorPhoto: doc?.photo ?? null,
+        serviceId: e.service_id,
+        serviceName: svc?.name ?? `Услуга №${e.service_id}`,
+        price: svc?.price ?? null,
+        durationMin: svc?.durationMin ?? null,
+        date: e.date,
+        status: times.length ? 'offered' : 'waiting',
+        times: times.slice(0, 6),
+        createdAt: e.created_at,
+      });
+    }
+    return out;
+  }
+
+  async myWaitlist(s: Session) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    const today = todayLocal(this.now);
+    if (this.purgedOn !== today) {
+      await this.deps.waitlist.purgeBefore(today).catch((e) => console.error('waitlist purge failed', e));
+      this.purgedOn = today;
+    }
+    const mine = (await this.deps.waitlist.byPhone(s.phone)).filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+    return this.waitViews(mine);
+  }
+
+  /** "Tell me when time frees up": the doctor's day is full, the patient waits for a cancellation. */
+  async joinWaitlist(s: Session, b: { clinicId: string; branchId: number; doctorId: number; serviceId: number; date: string }) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    const today = todayLocal(this.now);
+    if (!isDate(b.date) || b.date < today || b.date > addDays(today, WAIT_HORIZON_DAYS)) {
+      throw new HttpError(400, `Выберите день в ближайшие ${WAIT_HORIZON_DAYS} дней.`, 'validation');
+    }
+    const c = this.clinic(b.clinicId);
+    if (!(await this.services(c.id, b.branchId, b.doctorId)).some((x) => x.id === b.serviceId)) {
+      throw new HttpError(409, 'Врач не принимает по этой услуге в выбранном филиале.', 'conflict');
+    }
+    const mine = (await this.deps.waitlist.byPhone(s.phone)).filter((e) => e.date >= today);
+    const same = mine.find((e) => e.clinic_id === c.id && e.doctor_id === b.doctorId && e.service_id === b.serviceId && e.date === b.date);
+    if (!same && mine.length >= MAX_WAITS) throw new HttpError(409, `В листе ожидания уже ${MAX_WAITS} заявок. Удалите ненужные.`, 'too_many');
+    const e =
+      same ??
+      (await this.deps.waitlist.add({ phone: s.phone, clinic_id: c.id, branch_id: b.branchId, doctor_id: b.doctorId, service_id: b.serviceId, date: b.date }));
+    return (await this.waitViews([e]))[0];
+  }
+
+  async leaveWaitlist(s: Session, id: string) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !(await this.deps.waitlist.remove(s.phone, id))) {
+      throw new HttpError(404, 'Заявка не найдена.', 'not_found');
+    }
+    return { id, removed: true };
+  }
+
+  /** Booked the day the patient waited for: the request is fulfilled. Never fails the booking itself. */
+  private async dropWaits(phone: string, clinicId: string, doctorId: number, date: string) {
+    try {
+      for (const e of await this.deps.waitlist.byPhone(phone)) {
+        if (e.clinic_id === clinicId && e.doctor_id === doctorId && e.date === date) await this.deps.waitlist.remove(phone, e.id);
+      }
+    } catch (e) {
+      console.error('waitlist cleanup failed', e);
+    }
+  }
+
+  /**
+   * A visit was cancelled or moved: everyone waiting for that doctor and day hears about the free time.
+   * The time goes to whoever books first, so nobody holds a slot hostage. Returns how many were told.
+   */
+  private async notifyWaitlist(c: ClinicRuntime, j: RawJournal, exceptPhone: string): Promise<number> {
+    const date = tsToLocalDate(j.timefrom);
+    if (date < todayLocal(this.now)) return 0;
+    try {
+      const waiting = (await this.deps.waitlist.byClinic(c.id, date)).filter((e) => e.date === date && e.doctor_id === j.master_id && e.phone !== exceptPhone);
+      if (!waiting.length) return 0;
+      const doctor = (await this.dict(c, [j.branch_id])).staff.get(j.master_id);
+      const told: string[] = [];
+      for (const e of waiting) {
+        const r = await this.slots(c.id, e.branch_id, e.service_id, e.doctor_id, e.date).catch(() => null);
+        if (!r || r.date !== e.date || !r.times.length) continue;
+        await this.deps.sender.send(
+          e.phone,
+          `MyDoc: освободилось время${doctor ? ` у врача ${shortFio(doctor)}` : ''} на ${ruDayMonth(date)} — ${r.times.slice(0, 3).join(', ')}. ` +
+            'Откройте приложение, чтобы записаться: время достанется тому, кто запишется первым.',
+        );
+        told.push(e.id);
+      }
+      if (told.length) await this.deps.waitlist.markNotified(told, new Date(this.now).toISOString());
+      return told.length;
+    } catch (e) {
+      console.error('waitlist notification failed', e);
+      return 0;
+    }
+  }
+
+  // ============ doctor ============
+
+  private doctorIn(s: Session, clinicId: string): { c: ClinicRuntime; userId: number } {
+    if (s.role !== 'doctor') throw new HttpError(403, 'Доступно в режиме врача.', 'forbidden');
+    const userId = s.links[clinicId];
+    if (userId === undefined) throw new HttpError(403, 'У вас нет доступа к этой клинике.', 'forbidden');
+    return { c: this.clinic(clinicId), userId };
+  }
+
+  private async doctorBranches(c: ClinicRuntime, userId: number) {
+    const out: { id: number; name: string }[] = [];
+    for (const b of await c.api.branches()) {
+      const users = await c.api.users({ branch_id: b.id });
+      if (users.some((u) => u.id === userId)) out.push({ id: b.id, name: b.name });
+    }
+    return out;
+  }
+
+  async doctorClinics(s: Session) {
+    if (s.role !== 'doctor') throw new HttpError(403, 'Доступно в режиме врача.', 'forbidden');
+    const out = [];
+    for (const [clinicId, userId] of Object.entries(s.links)) {
+      const c = this.deps.clinics.find((x) => x.id === clinicId);
+      if (!c) continue;
+      out.push({ id: c.id, name: c.name, mode: c.api.mode, branches: await this.doctorBranches(c, userId) });
+    }
+    return out;
+  }
+
+  async doctorSchedule(s: Session, clinicId: string, date: string, branchId?: number) {
+    if (!isDate(date)) throw new HttpError(400, 'Дата в формате ГГГГ-ММ-ДД.', 'validation');
+    const { c, userId } = this.doctorIn(s, clinicId);
+    if (branchId !== undefined && !(await this.doctorBranches(c, userId)).some((b) => b.id === branchId)) {
+      throw new HttpError(403, 'У вас нет доступа к этому филиалу.', 'forbidden');
+    }
+    const journal = (await c.api.journal({ master_id: userId, day: date, branch_id: branchId })).filter(
+      (j) => j.master_id === userId && tsToLocalDate(j.timefrom) === date && (branchId === undefined || j.branch_id === branchId),
+    );
+    const work = (await c.api.worktime({ user_id: userId, day: localDayStartTs(date), branch_id: branchId })).filter((w) => w.user_id === userId || w.doc_id === userId);
+    const d = await this.dict(c, [...journal.map((j) => j.branch_id), ...(branchId ? [branchId] : [])]);
+    const patients = new Map<number, RawPatient>();
+    for (const pid of [...new Set(journal.map((j) => j.patient_id))].slice(0, 20)) {
+      const [p] = await c.api.patients({ id: pid });
+      if (p) patients.set(pid, p);
+    }
+    return {
+      date,
+      workHours: work.map((w) => ({ from: tsToLocalTime(w.time_from), to: tsToLocalTime(w.time_to) })),
+      appointments: journal
+        .sort((a, b) => a.timefrom - b.timefrom)
+        .map((j) => this.toAppointment(c, j, d, patients.get(j.patient_id) ?? { id: j.patient_id, fio: `Пациент №${j.patient_id}`, dob: null } as RawPatient)),
+    };
+  }
+
+  /** A doctor opens a card only for patients who have (or had) a visit with them in this clinic. */
+  async doctorPatient(s: Session, clinicId: string, patientId: number) {
+    const { c, userId } = this.doctorIn(s, clinicId);
+    const journal = (await c.api.journal({ patient_id: patientId })).filter((j) => j.patient_id === patientId);
+    if (!journal.some((j) => j.master_id === userId)) {
+      throw new HttpError(403, 'Пациент не записан к вам — карточка недоступна.', 'forbidden');
+    }
+    const [p] = await c.api.patients({ id: patientId });
+    if (!p) throw new HttpError(404, 'Пациент не найден.', 'not_found');
+    const visits = (await c.api.patientSeeing({ patient_id: patientId })).filter((v) => v.patient_id === patientId);
+    const d = await this.dict(c, [...journal.map((j) => j.branch_id), ...visits.map((v) => v.branch_id)]);
+    const today = todayLocal(this.now);
+    return {
+      patient: {
+        id: p.id,
+        fio: p.fio,
+        dob: p.dob,
+        age: ageOn(p.dob, today),
+        sex: p.sex === 1 ? 'm' : p.sex === 0 ? 'f' : null,
+        phone: p.phone ? '+' + normPhone(p.phone) : null,
+        iin: p.iin,
+      },
+      appointments: journal.map((j) => this.toAppointment(c, j, d)).sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom)),
+      visits: visits.map((v) => this.toVisit(c, v, d, journal)).sort((a, b) => b.date.localeCompare(a.date)),
+    };
+  }
+
+  templates() {
+    return TEMPLATES;
+  }
+
+  async saveProtocol(s: Session, clinicId: string, b: { appointmentId: number; templateId: string; values: Record<string, unknown> }) {
+    const { c, userId } = this.doctorIn(s, clinicId);
+    const t = findTemplate(b.templateId);
+    if (!t) throw new HttpError(400, 'Шаблон не найден.', 'validation');
+    const [j] = await c.api.journal({ id: b.appointmentId });
+    if (!j || j.master_id !== userId) throw new HttpError(403, 'Протокол можно заполнить только по своей записи.', 'forbidden');
+    if (j.rec_status !== 1) throw new HttpError(409, 'Запись отменена — протокол заполнить нельзя.', 'cancelled');
+    const { details, errors } = buildDetails(t, b.values ?? {});
+    if (errors.length) throw new HttpError(422, errors.join(' '), 'validation');
+    const saved = await c.api.saveProtocol({
+      branch_id: j.branch_id,
+      patient_id: j.patient_id,
+      user_id: userId,
+      journal_id: j.id,
+      journal_token: j.token ?? null,
+      template_id: t.id,
+      details,
+    });
+    const followUpDate = typeof b.values?.next_visit === 'string' && isDate(b.values.next_visit) ? b.values.next_visit : null;
+    let followUpNotice = false;
+    if (followUpDate) followUpNotice = await this.tellAboutFollowUp(c, j.patient_id, s.name, followUpDate);
+    return { id: saved.id, savedTo: c.api.mode === 'live' ? 'mydoc' : 'demo', patientId: j.patient_id, followUpDate, followUpNotice };
+  }
+
+  /** WhatsApp to the patient: the doctor recommends a repeat visit; the app already shows it with free times. */
+  private async tellAboutFollowUp(c: ClinicRuntime, patientId: number, doctorName: string, date: string): Promise<boolean> {
+    try {
+      const [p] = await c.api.patients({ id: patientId });
+      const phone = normPhone(p?.phone ?? '');
+      if (!/^7\d{10}$/.test(phone)) return false;
+      return await this.deps.sender.send(
+        phone,
+        `MyDoc: ${shortFio(doctorName)} рекомендует повторный приём ${ruDayMonth(date)}. ` +
+          'В приложении MyDoc на главном экране уже есть свободное время — запись в одно касание.',
+      );
+    } catch (e) {
+      console.error('follow-up notice failed', e);
+      return false;
+    }
+  }
+
+  // ============ clinic owner: «Пульс клиники» ============
+
+  private managerIn(s: Session, clinicId: string): ClinicRuntime {
+    if (s.role !== 'manager') throw new HttpError(403, 'Доступно руководителю клиники.', 'forbidden');
+    if (s.links[clinicId] === undefined) throw new HttpError(403, 'У вас нет доступа к этой клинике.', 'forbidden');
+    return this.clinic(clinicId);
+  }
+
+  async managerClinics(s: Session) {
+    if (s.role !== 'manager') throw new HttpError(403, 'Доступно руководителю клиники.', 'forbidden');
+    const out = [];
+    for (const id of Object.keys(s.links)) {
+      const c = this.deps.clinics.find((x) => x.id === id);
+      if (!c) continue;
+      out.push({ id: c.id, name: c.name, mode: c.api.mode, branches: (await c.api.branches()).map((b) => ({ id: b.id, name: b.name })) });
+    }
+    return out;
+  }
+
+  private async branchScope(c: ClinicRuntime, branchId?: number): Promise<number[]> {
+    const ids = (await c.api.branches()).map((b) => b.id);
+    if (branchId === undefined) return ids;
+    if (!ids.includes(branchId)) throw new HttpError(404, 'Филиал не найден.', 'not_found');
+    return [branchId];
+  }
+
+  private async people(c: ClinicRuntime, branchIds: number[]): Promise<People> {
+    const people: People = { names: new Map(), positions: new Map(), photos: new Map() };
+    for (const b of branchIds) {
+      for (const u of await c.api.users({ branch_id: b })) people.names.set(u.id, u.fullname);
+      for (const m of await c.api.bookingStaff({ branch_id: b }).catch(() => [])) {
+        people.names.set(m.id, m.fullname);
+        people.positions.set(m.id, m.position ?? '');
+        people.photos.set(m.id, m.photo ?? null);
+      }
+    }
+    return people;
+  }
+
+  /** One day: load, statuses, expected revenue, free time left and who has it. */
+  async clinicPulse(s: Session, clinicId: string, date = todayLocal(this.now), branchId?: number) {
+    if (!isDate(date)) throw new HttpError(400, 'Дата в формате ГГГГ-ММ-ДД.', 'validation');
+    const c = this.managerIn(s, clinicId);
+    const branches = await this.branchScope(c, branchId);
+    const journal = (await c.api.journal({ day: date, branch_id: branchId })).filter(
+      (j) => tsToLocalDate(j.timefrom) === date && branches.includes(j.branch_id),
+    );
+    const work = await c.api.worktime({ day: localDayStartTs(date), branch_id: branchId });
+    const people = await this.people(c, branches);
+    const nowTs = Math.floor(this.now / 1000);
+    const waiting = (await this.deps.waitlist.byClinic(c.id, date).catch(() => [] as WaitEntry[])).filter(
+      (e) => e.date === date && branches.includes(e.branch_id),
+    );
+    return {
+      clinicId: c.id,
+      clinicName: c.name,
+      mode: c.api.mode,
+      branchId: branchId ?? null,
+      date,
+      isToday: date === todayLocal(this.now),
+      ...dayPulse(journal, work, people, Math.max(localDayStartTs(date), nowTs)),
+      waitlist: new Set(waiting.map((e) => e.phone)).size,
+    };
+  }
+
+  /** Seven days up to `to`: visits, no-shows, cancellations, revenue, top services and doctors, tips. */
+  async clinicWeek(s: Session, clinicId: string, to = todayLocal(this.now), branchId?: number) {
+    if (!isDate(to)) throw new HttpError(400, 'Дата в формате ГГГГ-ММ-ДД.', 'validation');
+    const c = this.managerIn(s, clinicId);
+    const branches = await this.branchScope(c, branchId);
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const date = addDays(to, -i);
+      const journal = (await c.api.journal({ day: date, branch_id: branchId })).filter(
+        (j) => tsToLocalDate(j.timefrom) === date && branches.includes(j.branch_id),
+      );
+      days.push({ date, journal });
+    }
+    const services = new Map<number, RawService>();
+    for (const b of branches) for (const x of await c.api.services({ branch_id: b })) services.set(x.id, x);
+    const people = await this.people(c, branches);
+    const waiting = (await this.deps.waitlist.byClinic(c.id, todayLocal(this.now)).catch(() => [] as WaitEntry[])).filter((e) =>
+      branches.includes(e.branch_id),
+    );
+    return {
+      clinicId: c.id,
+      clinicName: c.name,
+      mode: c.api.mode,
+      branchId: branchId ?? null,
+      ...weekPulse(days, services, people, new Set(waiting.map((e) => e.phone)).size),
+    };
+  }
+}

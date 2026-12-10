@@ -1,0 +1,17 @@
+{
+  "name": "mydoc-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thin gateway between the MyDoc mobile app and the MyDoc REST API",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env dev-server.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "npx -y -p typescript@5.9 tsc -p tsconfig.json",
+    "bundle": "npx -y esbuild@0.25.0 edge.ts --bundle --format=esm --platform=neutral --target=es2022 --charset=utf8 --legal-comments=none --outfile=dist/edge.js",
+    "deploy": "npm run -s bundle && cp dist/edge.js supabase/functions/api/index.js && npx -y supabase@2 functions deploy api --project-ref gxaucmtgdtmsrueyeqyx --no-verify-jwt --use-api"
+  }
+}

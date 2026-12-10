@@ -1,0 +1,8 @@
+# Supabase CLI settings: the gateway is deployed as the Edge Function `api`.
+# `npm run deploy` bundles edge.ts into functions/api/index.js and uploads it (server-side bundling, no Docker).
+project_id = "mydoc-gateway"
+
+[functions.api]
+# The gateway checks its own session tokens; Supabase JWT checks stay off, as on the first deploy.
+verify_jwt = false
+entrypoint = "./functions/api/index.js"

@@ -1,0 +1,21 @@
+# Secrets: MyDoc tokens, Supabase keys, Green API. Never commit them.
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.jks
+*.keystore
+key.properties
+
+# Node
+node_modules/
+gateway/dist/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+# Build output copied in by `npm run deploy`, and Supabase CLI temp files
+gateway/supabase/functions/api/index.js
+gateway/supabase/.temp/
