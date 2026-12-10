@@ -1,4 +1,8 @@
-# MyDoc — мобильное приложение для пациентов и врачей
+# MyDoc — мобильное приложение для пациентов, врачей и руководителей клиник
+
+[![Проверки](https://github.com/dykadkq/mydoc-app/actions/workflows/ci.yml/badge.svg)](https://github.com/dykadkq/mydoc-app/actions/workflows/ci.yml)
+
+**Скачать для Android:** [MyDoc.apk](https://github.com/dykadkq/mydoc-app/releases/latest/download/MyDoc.apk). Приложение работает с облачным шлюзом, тестовые входы ниже. На iPhone его ставят из Xcode (раздел «Запуск»).
 
 Кейс MedTech Hackathon 2026. Это одно приложение для iOS и Android, которое работает поверх существующей МИС MyDoc через её REST API. Своей медицинской базы нет: записи, карточки и протоколы живут в MyDoc.
 
