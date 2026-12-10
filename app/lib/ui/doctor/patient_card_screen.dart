@@ -7,6 +7,7 @@ import '../theme.dart';
 import '../visit_view.dart';
 import '../widgets.dart';
 import 'protocol_screen.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 class PatientCardScreen extends StatefulWidget {
   const PatientCardScreen({super.key, required this.clinicId, required this.patientId, this.appointment});
@@ -55,11 +56,11 @@ class _PatientCardScreenState extends State<PatientCardScreen> {
         if (!didPop) Navigator.pop(context, _saved);
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Карточка пациента')),
+        appBar: AppBar(title: Text(tr('Карточка пациента'))),
         body: Loadable<PatientCard>(
           key: ValueKey(_tick),
           load: () async => PatientCard.fromJson(Json.from(await api.get('/doctor/clinics/${widget.clinicId}/patients/${widget.patientId}') as Map)),
-          loadingText: 'Открываем карточку…',
+          loadingText: tr('Открываем карточку…'),
           builder: (context, card, reload) {
             final p = card.patient;
             final hasProtocol = a != null && card.visits.any((v) => v.appointmentId == a.id);
@@ -80,8 +81,8 @@ class _PatientCardScreenState extends State<PatientCardScreen> {
                             const SizedBox(height: 4),
                             Text(
                               [
-                                if (p.age != null) plural(p.age!, 'год', 'года', 'лет'),
-                                if (p.sex != null) p.sex == 'm' ? 'муж.' : 'жен.',
+                                if (p.age != null) plural(p.age!, tr('год'), tr('года'), tr('лет')),
+                                if (p.sex != null) p.sex == 'm' ? tr('муж.') : tr('жен.'),
                               ].join(', '),
                               style: T.caption,
                             ),
@@ -90,7 +91,7 @@ class _PatientCardScreenState extends State<PatientCardScreen> {
                       ]),
                       const SizedBox(height: 14),
                       Wrap(spacing: 8, runSpacing: 8, children: [
-                        if (p.iin != null) _Fact(icon: Icons.badge_outlined, text: 'ИИН ${p.iin}'),
+                        if (p.iin != null) _Fact(icon: Icons.badge_outlined, text: tr('ИИН {0}', [p.iin])),
                         if (p.dob != null) _Fact(icon: Icons.cake_outlined, text: _dob(p.dob!)),
                         if (p.phone != null) _Fact(icon: Icons.phone_outlined, text: prettyPhone(p.phone!)),
                       ]),
@@ -99,20 +100,20 @@ class _PatientCardScreenState extends State<PatientCardScreen> {
                   if (a != null && !a.isCancelled) ...[
                     const SizedBox(height: 14),
                     Panel(
-                      color: Brand.turquoise,
+                      color: Brand.primary,
                       radius: 26,
                       padding: const EdgeInsets.all(18),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Text('Текущий приём', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                        Text(tr('Текущий приём'), style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 13.5)),
                         const SizedBox(height: 6),
                         Text('${relativeDay(a.date)}, ${a.timeFrom}–${a.timeTo}', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
                         Text(a.serviceNames, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 14),
                         FilledButton.icon(
                           onPressed: () => _writeProtocol(card),
-                          style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Brand.turquoiseDeep, minimumSize: const Size.fromHeight(50)),
+                          style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Brand.primaryDeep, minimumSize: const Size.fromHeight(50)),
                           icon: Icon(hasProtocol ? Icons.edit_note_rounded : Icons.note_add_outlined),
-                          label: Text(hasProtocol ? 'Обновить протокол' : 'Заполнить протокол'),
+                          label: Text(hasProtocol ? tr('Обновить протокол') : tr('Заполнить протокол')),
                         ),
                       ]),
                     ),
@@ -120,8 +121,8 @@ class _PatientCardScreenState extends State<PatientCardScreen> {
                   const SizedBox(height: 18),
                   SegmentedButton<String>(
                     segments: [
-                      ButtonSegment(value: 'visits', label: Text('Протоколы ${card.visits.length}')),
-                      ButtonSegment(value: 'appointments', label: Text('Обращения ${card.appointments.length}')),
+                      ButtonSegment(value: 'visits', label: Text(tr('Протоколы {0}', [card.visits.length]))),
+                      ButtonSegment(value: 'appointments', label: Text(tr('Обращения {0}', [card.appointments.length]))),
                     ],
                     selected: {_tab},
                     showSelectedIcon: false,
@@ -129,12 +130,12 @@ class _PatientCardScreenState extends State<PatientCardScreen> {
                   ),
                   const SizedBox(height: 14),
                   if (_tab == 'visits') ...[
-                    if (card.visits.isEmpty) const EmptyState(icon: Icons.description_outlined, title: 'Протоколов пока нет'),
+                    if (card.visits.isEmpty) EmptyState(icon: Icons.description_outlined, title: tr('Протоколов пока нет')),
                     for (final v in card.visits) ...[
                       VisitCard(v: v, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VisitScreen(v: v)))),
                       const SizedBox(height: 12),
                     ],
-                    const InfoBanner(text: 'Анализы, документы и снимки УЗИ появятся в карточке, когда MyDoc откроет для них методы API.'),
+                    InfoBanner(text: tr('Анализы, документы и снимки УЗИ появятся в карточке, когда MyDoc откроет для них методы API.')),
                   ] else
                     Panel(
                       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -172,7 +173,7 @@ class _Fact extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(color: Brand.bg, borderRadius: BorderRadius.circular(12)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 16, color: Brand.turquoiseInk),
+        Icon(icon, size: 16, color: Brand.primaryInk),
         const SizedBox(width: 6),
         Text(text, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, fontFeatures: [FontFeature.tabularFigures()])),
       ]),

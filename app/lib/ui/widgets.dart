@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import 'format.dart';
 import 'theme.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// Loads data once, shows progress / error with retry, rebuilds on [reload].
 class Loadable<D> extends StatefulWidget {
@@ -71,7 +72,7 @@ class LoadingView extends StatelessWidget {
   }
 }
 
-String errorText(Object e) => e is ApiException ? e.message : 'Что-то пошло не так. Попробуйте ещё раз.';
+String errorText(Object e) => e is ApiException ? tr(e.message) : tr('Что-то пошло не так. Попробуйте ещё раз.');
 
 class ErrorView extends StatelessWidget {
   const ErrorView({super.key, required this.error, this.onRetry, this.compact = false});
@@ -96,7 +97,7 @@ class ErrorView extends StatelessWidget {
               const SizedBox(height: 14),
               SizedBox(
                 width: 180,
-                child: OutlinedButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh_rounded), label: const Text('Повторить')),
+                child: OutlinedButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh_rounded), label: Text(tr('Повторить'))),
               ),
             ],
           ],
@@ -145,7 +146,7 @@ class TintIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = this.color ?? Brand.turquoiseInk, tint = this.tint ?? Brand.turquoiseTint;
+    final color = this.color ?? Brand.primaryInk, tint = this.tint ?? Brand.primaryTint;
     return Container(
       width: size,
       height: size,
@@ -190,7 +191,7 @@ class StatusChip extends StatelessWidget {
   final String status;
   final String label;
 
-  /// On a turquoise card: translucent white chip.
+  /// On a primary card: translucent white chip.
   final bool onDark;
 
   @override
@@ -199,16 +200,16 @@ class StatusChip extends StatelessWidget {
         ? (Colors.white.withValues(alpha: 0.2), Colors.white)
         : switch (status) {
             'confirmed' => (Brand.emeraldTint, Brand.emeraldInk),
-            'prepaid' => (Brand.turquoiseTint, Brand.turquoiseInk),
+            'prepaid' => (Brand.primaryTint, Brand.primaryInk),
             'arrived' => (Brand.surfaceAlt, Brand.slate),
             'no_show' => (Brand.amberTint, Brand.amberInk),
             'cancelled' => (Brand.coralTint, Brand.coralInk),
-            _ => (Brand.turquoiseTint, Brand.turquoiseInk),
+            _ => (Brand.primaryTint, Brand.primaryInk),
           };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
-      child: Text(label, style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700)),
+      child: Text(tr(label), style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700)),
     );
   }
 }
@@ -226,7 +227,7 @@ class Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tint = this.tint ?? Brand.turquoiseTint, ink = this.ink ?? Brand.turquoiseInk;
+    final tint = this.tint ?? Brand.primaryTint, ink = this.ink ?? Brand.primaryInk;
     final r = BorderRadius.circular(radius ?? size * 0.32);
     final fallback = Container(
       width: size,
@@ -267,7 +268,7 @@ class DemoBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: Brand.amberTint, borderRadius: BorderRadius.circular(8)),
-      child: Text('демо', style: TextStyle(fontSize: 11.5, color: Brand.amberInk, fontWeight: FontWeight.w800)),
+      child: Text(tr('демо'), style: TextStyle(fontSize: 11.5, color: Brand.amberInk, fontWeight: FontWeight.w800)),
     );
   }
 }
@@ -293,7 +294,7 @@ class SectionHeader extends StatelessWidget {
           if (action != null)
             GestureDetector(
               onTap: onAction,
-              child: Text(action!, style: TextStyle(color: Brand.turquoiseInk, fontWeight: FontWeight.w700, fontSize: 14)),
+              child: Text(action!, style: TextStyle(color: Brand.primaryInk, fontWeight: FontWeight.w700, fontSize: 14)),
             ),
         ],
       ),
@@ -311,7 +312,7 @@ class InfoBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tint = this.tint ?? Brand.turquoiseTint, ink = this.ink ?? Brand.turquoiseInk;
+    final tint = this.tint ?? Brand.primaryTint, ink = this.ink ?? Brand.primaryInk;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(18)),
@@ -376,9 +377,9 @@ class PillNavBar extends StatelessWidget {
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 4),
         padding: const EdgeInsets.all(7),
         decoration: BoxDecoration(
-          color: Brand.night,
+          color: Brand.bar,
           borderRadius: BorderRadius.circular(34),
-          boxShadow: const [BoxShadow(color: Color(0x331F2A33), blurRadius: 24, offset: Offset(0, 10))],
+          boxShadow: [BoxShadow(color: Brand.shadow, blurRadius: 24, offset: const Offset(0, 10))],
         ),
         child: Row(
           children: [
@@ -396,16 +397,16 @@ class PillNavBar extends StatelessWidget {
                       duration: const Duration(milliseconds: 220),
                       curve: Curves.easeOut,
                       height: 50,
-                      decoration: BoxDecoration(color: i == index ? Colors.white : Colors.transparent, borderRadius: BorderRadius.circular(26)),
+                      decoration: BoxDecoration(color: i == index ? Brand.primary : Colors.transparent, borderRadius: BorderRadius.circular(26)),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(items[i].icon, size: 22, color: i == index ? Brand.ink : Colors.white.withValues(alpha: 0.72)),
+                          Icon(items[i].icon, size: 22, color: i == index ? Colors.white : Brand.slate),
                           if (i == index) ...[
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(items[i].label,
-                                  maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Brand.ink)),
+                                  maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Colors.white)),
                             ),
                           ],
                         ],
@@ -470,7 +471,7 @@ class _DateStripState extends State<DateStrip> {
               duration: const Duration(milliseconds: 180),
               width: _w,
               decoration: BoxDecoration(
-                color: on ? Brand.turquoise : Brand.surface,
+                color: on ? Brand.primary : Brand.surface,
                 borderRadius: BorderRadius.circular(18),
                 border: d == today && !on ? Border.all(color: Brand.coral, width: 1.6) : null,
               ),
@@ -501,9 +502,9 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
       content: Text(text),
       actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Назад')),
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Назад'))),
         FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size(0, 46), backgroundColor: danger ? Brand.coralInk : Brand.turquoise),
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 46), backgroundColor: danger ? Brand.coralInk : Brand.primary),
           onPressed: () => Navigator.pop(c, true),
           child: Text(ok),
         ),

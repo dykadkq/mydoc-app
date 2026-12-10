@@ -38,6 +38,13 @@ dependencies:
   http: ^1.6.0
   flutter_secure_storage: ^11.2.0
   intl: ^0.20.3
+  pdf: ^3.13.1
+  share_plus: ^13.3.1
+  url_launcher: ^6.3.3
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  flutter_local_notifications: ^23.0.4
+  timezone: ^0.11.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -64,6 +71,9 @@ flutter:
   assets:
     - assets/images/doctors/
     - assets/images/categories/
+    # Licences of the bundled fonts, shown in the app's licence page.
+    - assets/fonts/OFL-Manrope.txt
+    - assets/fonts/OFL-Montserrat.txt
 
   # Manrope (SIL Open Font License), static weights from Google Fonts, bundled so the app works offline.
   fonts:
@@ -79,3 +89,14 @@ flutter:
           weight: 700
         - asset: assets/fonts/Manrope-800.ttf
           weight: 800
+    # Montserrat (SIL Open Font License): the Kazakh interface, it has every Kazakh letter (Manrope lacks Ә, Ғ, Қ, Ң, Ұ).
+    - family: Montserrat
+      fonts:
+        - asset: assets/fonts/Montserrat-400.ttf
+          weight: 400
+        - asset: assets/fonts/Montserrat-500.ttf
+          weight: 500
+        - asset: assets/fonts/Montserrat-600.ttf
+          weight: 600
+        - asset: assets/fonts/Montserrat-700.ttf
+          weight: 700

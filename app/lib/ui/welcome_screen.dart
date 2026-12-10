@@ -5,6 +5,7 @@ import 'login_screen.dart';
 import 'motion.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// First screen for a signed-out user. One way in for everyone: the role comes from the account.
 class WelcomeScreen extends StatelessWidget {
@@ -26,28 +27,35 @@ class WelcomeScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(children: [
-                    BrandMark(size: 40),
-                    SizedBox(width: 10),
-                    Text('MyDoc', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
+                  Row(children: [
+                    const BrandMark(size: 40),
+                    const SizedBox(width: 10),
+                    const Text('MyDoc', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
+                    const Spacer(),
+                    // The other language, named in itself: one tap switches the whole app.
+                    TextButton.icon(
+                      onPressed: () => app.setLang(app.lang == 'kk' ? 'ru' : 'kk'),
+                      icon: const Icon(Icons.translate_rounded, size: 18),
+                      label: Text(app.lang == 'kk' ? 'Русский' : 'Қазақша'),
+                    ),
                   ]),
                   const Expanded(child: _Collage()),
                   if (app.notice != null) ...[
                     InfoBanner(text: app.notice!, icon: Icons.lock_clock_outlined, tint: Brand.coralTint, ink: Brand.coralInk),
                     const SizedBox(height: 14),
                   ],
-                  Text('Запись к врачу\nбез очередей', style: T.display.copyWith(fontSize: 34)),
+                  Text(tr('Запись к врачу\nбез очередей'), style: T.display.copyWith(fontSize: 34)),
                   const SizedBox(height: 10),
                   Text(
-                    'Клиники MyDoc, ваши записи и заключения врачей в одном приложении.',
+                    tr('Клиники MyDoc, ваши записи и заключения врачей в одном приложении.'),
                     style: T.caption.copyWith(fontSize: 15, height: 1.45),
                   ),
                   const SizedBox(height: 26),
-                  FilledButton(onPressed: () => _open(context), child: const Text('Войти')),
+                  FilledButton(onPressed: () => _open(context), child: Text(tr('Войти'))),
                   const SizedBox(height: 12),
                   Center(
                     child: Text(
-                      'Один вход для пациентов, врачей и руководителей клиник',
+                      tr('Один вход для пациентов, врачей и руководителей клиник'),
                       textAlign: TextAlign.center,
                       style: T.small.copyWith(fontWeight: FontWeight.w500),
                     ),
@@ -127,12 +135,12 @@ class _CollageState extends State<_Collage> with SingleTickerProviderStateMixin 
       return Stack(
         clipBehavior: Clip.none,
         children: [
-          circle(big, Brand.turquoise, Icons.medical_services_rounded, Colors.white, w - big + unit * 0.06, top),
+          circle(big, Brand.primary, Icons.medical_services_rounded, Colors.white, w - big + unit * 0.06, top),
           circle(unit * 0.36, Brand.coralTint, Icons.favorite_rounded, Brand.coral, w * 0.04, top + unit * 0.1),
           circle(unit * 0.26, Brand.emeraldTint, Icons.event_available_rounded, Brand.emeraldInk, w * 0.16, top + unit * 0.5),
           circle(unit * 0.17, Brand.night, Icons.add_rounded, Colors.white, w - big - unit * 0.02, top + big * 0.78),
           circle(unit * 0.07, Brand.coral, null, Brand.coral, w * 0.5, top - unit * 0.04),
-          circle(unit * 0.05, Brand.turquoise, null, Brand.turquoise, w * 0.06, top + unit * 0.02),
+          circle(unit * 0.05, Brand.primary, null, Brand.primary, w * 0.06, top + unit * 0.02),
         ],
       );
     });

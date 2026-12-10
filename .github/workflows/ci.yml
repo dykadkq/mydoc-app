@@ -22,7 +22,7 @@ jobs:
       - run: npm run typecheck
 
   app:
-    name: Приложение — анализ кода
+    name: Приложение — анализ и тесты
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -36,3 +36,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
+      - run: flutter test

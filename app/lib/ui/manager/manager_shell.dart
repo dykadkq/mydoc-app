@@ -6,9 +6,13 @@ import '../../api/models.dart';
 import '../../state/app_state.dart';
 import '../format.dart';
 import '../motion.dart';
+import '../news.dart';
+import '../patient/children_screen.dart';
 import '../profile_tab.dart';
+import '../reviews.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// «Пульс клиники»: what a clinic owner checks on the phone. Numbers only, no patient cards.
 class ManagerShell extends StatefulWidget {
@@ -45,7 +49,7 @@ class _ManagerShellState extends State<ManagerShell> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Клиника и филиал', style: T.title.copyWith(fontSize: 20)),
+              Text(tr('Клиника и филиал'), style: T.title.copyWith(fontSize: 20)),
               const SizedBox(height: 8),
               for (final cl in clinics) ...[
                 Padding(
@@ -63,8 +67,8 @@ class _ManagerShellState extends State<ManagerShell> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(b == null ? Icons.apartment_rounded : Icons.place_outlined),
-                    title: Text(b?.name ?? (cl.branches.length > 1 ? 'Все филиалы' : cl.branches.firstOrNull?.name ?? 'Клиника целиком')),
-                    trailing: cl.id == _clinicId && b?.id == _branchId ? const Icon(Icons.check_circle_rounded, color: Brand.turquoise) : null,
+                    title: Text(b?.name ?? (cl.branches.length > 1 ? tr('Все филиалы') : cl.branches.firstOrNull?.name ?? tr('Клиника целиком'))),
+                    trailing: cl.id == _clinicId && b?.id == _branchId ? const Icon(Icons.check_circle_rounded, color: Brand.primary) : null,
                     onTap: () => Navigator.pop(c, (cl.id, b?.id)),
                   ),
               ],
@@ -92,9 +96,9 @@ class _ManagerShellState extends State<ManagerShell> {
         child: Loadable<List<ManagerClinic>>(
           key: ValueKey('clinics$_tick'),
           load: _loadClinics,
-          loadingText: 'Загружаем клиники…',
+          loadingText: tr('Загружаем клиники…'),
           builder: (context, clinics, _) {
-            if (clinics.isEmpty) return const EmptyState(icon: Icons.domain_disabled_outlined, title: 'Нет доступных клиник');
+            if (clinics.isEmpty) return EmptyState(icon: Icons.domain_disabled_outlined, title: tr('Нет доступных клиник'));
             final clinic = clinics.firstWhere((c) => c.id == _clinicId, orElse: () => clinics.first);
             final branch = clinic.branches.where((b) => b.id == _branchId).firstOrNull;
             final query = {if (branch != null) 'branchId': '${branch.id}'};
@@ -113,13 +117,25 @@ class _ManagerShellState extends State<ManagerShell> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(app.session?.name ?? '', style: T.caption.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
-                              Text('Пульс клиники', style: T.display),
+                              Text(tr('Пульс клиники'), style: T.display),
                             ],
                           ),
                         ),
                         RoundIconButton(
+                          icon: Icons.family_restroom_rounded,
+                          tooltip: tr('Представители детей'),
+                          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardiansScreen(clinicId: clinic.id, clinicName: clinic.name))),
+                        ),
+                        const SizedBox(width: 8),
+                        RoundIconButton(
+                          icon: Icons.campaign_outlined,
+                          tooltip: tr('Новости клиники'),
+                          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ClinicNewsScreen(clinicId: clinic.id, clinicName: clinic.name))),
+                        ),
+                        const SizedBox(width: 8),
+                        RoundIconButton(
                           icon: Icons.person_outline_rounded,
-                          tooltip: 'Профиль',
+                          tooltip: tr('Профиль'),
                           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileTab(asPage: true))),
                         ),
                       ],
@@ -134,14 +150,14 @@ class _ManagerShellState extends State<ManagerShell> {
                         decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(18)),
                         child: Row(
                           children: [
-                            Icon(Icons.local_hospital_outlined, color: Brand.turquoiseInk, size: 22),
+                            Icon(Icons.local_hospital_outlined, color: Brand.primaryInk, size: 22),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(clinic.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
-                                  Text(branch?.name ?? (clinic.branches.length > 1 ? 'Все филиалы' : clinic.branches.firstOrNull?.name ?? ''), style: T.small),
+                                  Text(branch?.name ?? (clinic.branches.length > 1 ? tr('Все филиалы') : clinic.branches.firstOrNull?.name ?? ''), style: T.small),
                                 ],
                               ),
                             ),
@@ -158,10 +174,11 @@ class _ManagerShellState extends State<ManagerShell> {
                     SizedBox(
                       width: double.infinity,
                       child: SegmentedButton<int>(
-                        segments: const [
-                          ButtonSegment(value: 0, label: Text('День')),
-                          ButtonSegment(value: 1, label: Text('7 дней')),
-                          ButtonSegment(value: 2, label: Text('Журнал')),
+                        segments: [
+                          ButtonSegment(value: 0, label: Text(tr('День'))),
+                          ButtonSegment(value: 1, label: Text(tr('7 дней'))),
+                          ButtonSegment(value: 3, label: Text(tr('Отзывы'))),
+                          ButtonSegment(value: 2, label: Text(tr('Журнал'))),
                         ],
                         selected: {_view},
                         showSelectedIcon: false,
@@ -169,7 +186,16 @@ class _ManagerShellState extends State<ManagerShell> {
                       ),
                     ),
                   ),
-                  if (_view == 1)
+                  if (_view == 3)
+                    pad(
+                      Loadable<ReviewSummary>(
+                        key: ValueKey('reviews$base$_tick'),
+                        compact: true,
+                        load: () async => ReviewSummary.fromJson(Json.from(await app.api.get('$base/reviews', query: {'days': '30'}) as Map)),
+                        builder: (context, r, _) => ReviewsView(r: r),
+                      ),
+                    )
+                  else if (_view == 1)
                     pad(
                       Loadable<WeekPulse>(
                         key: ValueKey('week$base$query$_tick'),
@@ -229,12 +255,12 @@ class _AuditView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.only(top: 24),
         child: EmptyState(
           icon: Icons.verified_user_outlined,
-          title: 'Действий с данными пациентов не было',
-          subtitle: 'Здесь появится, кто открывал карточки и сохранял протоколы.',
+          title: tr('Действий с данными пациентов не было'),
+          subtitle: tr('Здесь появится, кто открывал карточки и сохранял протоколы.'),
         ),
       );
     }
@@ -243,7 +269,7 @@ class _AuditView extends StatelessWidget {
       children: [
         const SizedBox(height: 12),
         InfoBanner(
-          text: 'Журнал нельзя изменить или удалить. Пациенты указаны номерами карточек: имена руководителю не показываем.',
+          text: tr('Журнал нельзя изменить или удалить. Пациенты указаны номерами карточек: имена руководителю не показываем.'),
           icon: Icons.lock_outline_rounded,
         ),
         const SizedBox(height: 12),
@@ -264,14 +290,14 @@ class _AuditView extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              e.title,
+                              tr(e.title),
                               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
                             ),
                             // A patient acting in the app is already named by number; staff rows add the patient's number.
                             Text(
                               e.actorRole.startsWith('пациент')
-                                  ? '${e.actor}, сам в приложении'
-                                  : [if (e.patientId != null) 'Пациент №${e.patientId}', '${e.actor}, ${e.actorRole}'].join('. '),
+                                  ? tr('{0}, сам в приложении', [e.actor])
+                                  : [if (e.patientId != null) tr('Пациент №{0}', [e.patientId]), '${e.actor}, ${tr(e.actorRole)}'].join('. '),
                               style: T.small,
                             ),
                           ],
@@ -294,15 +320,15 @@ class _AuditView extends StatelessWidget {
 /// "3 ч 20 мин", "45 мин"
 String hoursMinutes(int min) {
   final h = min ~/ 60, m = min % 60;
-  if (h == 0) return '$m мин';
-  return m == 0 ? '$h ч' : '$h ч $m мин';
+  if (h == 0) return tr('{0} мин', [m]);
+  return m == 0 ? tr('{0} ч', [h]) : tr('{0} ч {1} мин', [h, m]);
 }
 
 String percent(double x) => '${(x * 100).round()}%';
 
 /// A magnitude from 0 to 1: one hue on a track one step off the surface, square at the start, rounded at the end.
 class _Meter extends StatelessWidget {
-  const _Meter({required this.value, this.color = Brand.turquoise, this.track, this.height = 8});
+  const _Meter({required this.value, this.color = Brand.primary, this.track, this.height = 8});
 
   final double value;
   final Color color;
@@ -375,13 +401,13 @@ class _DayView extends StatelessWidget {
       children: [
         const SizedBox(height: 16),
         Panel(
-          color: Brand.turquoise,
+          color: Brand.primary,
           radius: 28,
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(p.isToday ? 'Загрузка врачей сегодня' : 'Загрузка врачей, ${dayMonth(p.date)}', style: white70),
+              Text(p.isToday ? tr('Загрузка врачей сегодня') : tr('Загрузка врачей, {0}', [dayMonth(p.date)]), style: white70),
               const SizedBox(height: 2),
               CountUp(
                 value: p.load,
@@ -391,7 +417,7 @@ class _DayView extends StatelessWidget {
               const SizedBox(height: 10),
               _Meter(value: p.load, color: Colors.white, track: Colors.white24, height: 10),
               const SizedBox(height: 8),
-              Text(work == 0 ? 'В этот день врачи не принимают' : 'Занято ${hoursMinutes(booked)} из ${hoursMinutes(work)} рабочего времени', style: white70),
+              Text(work == 0 ? tr('В этот день врачи не принимают') : tr('Занято {0} из {1} рабочего времени', [hoursMinutes(booked), hoursMinutes(work)]), style: white70),
               const SizedBox(height: 14),
               Container(height: 1, color: Colors.white24),
               const SizedBox(height: 14),
@@ -402,7 +428,7 @@ class _DayView extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(past ? 'Выручка по записям' : 'Ожидаемая выручка', style: white70),
+                        Text(past ? tr('Выручка по записям') : tr('Ожидаемая выручка'), style: white70),
                         const SizedBox(height: 2),
                         Text(
                           money(p.revenueExpected),
@@ -416,13 +442,13 @@ class _DayView extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(p.isToday ? 'Ещё свободно' : 'Свободно', style: white70),
+                          Text(p.isToday ? tr('Ещё свободно') : tr('Свободно'), style: white70),
                           const SizedBox(height: 2),
                           Text(
-                            p.freeMin == 0 ? 'нет окон' : hoursMinutes(p.freeMin),
+                            p.freeMin == 0 ? tr('нет окон') : hoursMinutes(p.freeMin),
                             style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
                           ),
-                          if (p.extraVisits > 0) Text('≈ ${plural(p.extraVisits, 'приём', 'приёма', 'приёмов')}', style: white70),
+                          if (p.extraVisits > 0) Text('≈ ${plural(p.extraVisits, tr('приём'), tr('приёма'), tr('приёмов'))}', style: white70),
                         ],
                       ),
                     ),
@@ -440,7 +466,7 @@ class _DayView extends StatelessWidget {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          'Ближайшее окно в ${p.nextFreeTime}, ${shortFio(p.nextFreeDoctor ?? '')}',
+                          tr('Ближайшее окно в {0}, {1}', [p.nextFreeTime, shortFio(p.nextFreeDoctor ?? '')]),
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13),
                         ),
                       ),
@@ -455,33 +481,33 @@ class _DayView extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: _Tile(icon: Icons.how_to_reg_rounded, value: '${p.count('arrived')}', label: 'Пришли', tint: Brand.emeraldTint, ink: Brand.emeraldInk),
+              child: _Tile(icon: Icons.how_to_reg_rounded, value: '${p.count('arrived')}', label: tr('Пришли'), tint: Brand.emeraldTint, ink: Brand.emeraldInk),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _Tile(icon: Icons.schedule_rounded, value: '$ahead', label: 'Впереди', tint: Brand.turquoiseTint, ink: Brand.turquoiseInk),
+              child: _Tile(icon: Icons.schedule_rounded, value: '$ahead', label: tr('Впереди'), tint: Brand.primaryTint, ink: Brand.primaryInk),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _Tile(icon: Icons.person_off_outlined, value: '${p.count('noShow')}', label: 'Неявки', tint: Brand.coralTint, ink: Brand.coralInk),
+              child: _Tile(icon: Icons.person_off_outlined, value: '${p.count('noShow')}', label: tr('Неявки'), tint: Brand.coralTint, ink: Brand.coralInk),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _Tile(icon: Icons.event_busy_outlined, value: '${p.count('cancelled')}', label: 'Отмены', tint: Brand.amberTint, ink: Brand.amberInk),
+              child: _Tile(icon: Icons.event_busy_outlined, value: '${p.count('cancelled')}', label: tr('Отмены'), tint: Brand.amberTint, ink: Brand.amberInk),
             ),
           ],
         ),
         if (p.waitlist > 0) ...[
           const SizedBox(height: 12),
           InfoBanner(
-            text: 'В листе ожидания ${plural(p.waitlist, 'пациент', 'пациента', 'пациентов')}. Если кто-то отменит запись, им сразу придёт предложение.',
+            text: tr('В листе ожидания {0}. Если кто-то отменит запись, им сразу придёт предложение.', [plural(p.waitlist, tr('пациент'), tr('пациента'), tr('пациентов'))]),
             icon: Icons.notifications_active_outlined,
             tint: Brand.coralTint,
             ink: Brand.coralInk,
           ),
         ],
-        SectionHeader('Врачи', trailing: Text('по загрузке', style: T.small)),
-        if (p.doctors.isEmpty) Text('В этот день никто не принимает.', style: T.caption),
+        SectionHeader(tr('Врачи'), trailing: Text(tr('по загрузке'), style: T.small)),
+        if (p.doctors.isEmpty) Text(tr('В этот день никто не принимает.'), style: T.caption),
         for (final d in p.doctors) ...[
           Panel(
             padding: const EdgeInsets.all(14),
@@ -506,15 +532,15 @@ class _DayView extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 Semantics(
-                  label: 'Загрузка ${percent(d.load)}',
+                  label: tr('Загрузка {0}', [percent(d.load)]),
                   child: _Meter(value: d.load),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   [
-                    plural(d.visits, 'приём', 'приёма', 'приёмов'),
+                    plural(d.visits, tr('приём'), tr('приёма'), tr('приёмов')),
                     money(d.revenue),
-                    if (!past && d.freeMin > 0) 'свободно ${hoursMinutes(d.freeMin)}',
+                    if (!past && d.freeMin > 0) tr('свободно {0}', [hoursMinutes(d.freeMin)]),
                   ].join(', '),
                   style: T.small,
                 ),
@@ -554,12 +580,12 @@ class _WeekViewState extends State<_WeekView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Выручка за 7 дней', style: T.caption.copyWith(fontWeight: FontWeight.w700)),
+              Text(tr('Выручка за 7 дней'), style: T.caption.copyWith(fontWeight: FontWeight.w700)),
               CountUp(value: w.revenue.toDouble(), format: (v) => money(v.round()), style: T.display.copyWith(fontSize: 36, letterSpacing: -1)),
               const SizedBox(height: 2),
-              Text('${dayMonth(w.from)} – ${dayMonth(w.to)}, средний чек ${money(w.avgCheck)}', style: T.small),
+              Text(tr('{0} – {1}, средний чек {2}', [dayMonth(w.from), dayMonth(w.to), money(w.avgCheck)]), style: T.small),
               const SizedBox(height: 18),
-              Text('Приёмы по дням', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              Text(tr('Приёмы по дням'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
               const SizedBox(height: 10),
               _WeekBars(days: w.days, selected: _selected, onSelect: (i) => setState(() => _selected = i)),
               if (day != null) ...[
@@ -574,12 +600,12 @@ class _WeekViewState extends State<_WeekView> {
                       const SizedBox(height: 2),
                       Text(
                         day.visits == 0
-                            ? 'Приёмов не было'
+                            ? tr('Приёмов не было')
                             : [
-                                plural(day.visits, 'приём', 'приёма', 'приёмов'),
-                                'неявок ${day.noShows}',
-                                'отмен ${day.cancelled}',
-                                'выручка ${money(day.revenue)}',
+                                plural(day.visits, tr('приём'), tr('приёма'), tr('приёмов')),
+                                tr('неявок {0}', [day.noShows]),
+                                tr('отмен {0}', [day.cancelled]),
+                                tr('выручка {0}', [money(day.revenue)]),
                               ].join(', '),
                         style: T.small,
                       ),
@@ -594,20 +620,20 @@ class _WeekViewState extends State<_WeekView> {
         Row(
           children: [
             Expanded(
-              child: _Tile(icon: Icons.how_to_reg_rounded, value: '${w.done}', label: 'Приёмов', tint: Brand.emeraldTint, ink: Brand.emeraldInk),
+              child: _Tile(icon: Icons.how_to_reg_rounded, value: '${w.done}', label: tr('Приёмов'), tint: Brand.emeraldTint, ink: Brand.emeraldInk),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _Tile(icon: Icons.person_off_outlined, value: percent(w.noShowRate), label: 'Неявки', tint: Brand.coralTint, ink: Brand.coralInk),
+              child: _Tile(icon: Icons.person_off_outlined, value: percent(w.noShowRate), label: tr('Неявки'), tint: Brand.coralTint, ink: Brand.coralInk),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _Tile(icon: Icons.event_busy_outlined, value: '${w.cancelled}', label: 'Отмены', tint: Brand.amberTint, ink: Brand.amberInk),
+              child: _Tile(icon: Icons.event_busy_outlined, value: '${w.cancelled}', label: tr('Отмены'), tint: Brand.amberTint, ink: Brand.amberInk),
             ),
           ],
         ),
         if (w.tips.isNotEmpty) ...[
-          const SectionHeader('Что можно улучшить'),
+          SectionHeader(tr('Что можно улучшить')),
           for (final t in w.tips) ...[
             Panel(
               padding: const EdgeInsets.all(14),
@@ -626,7 +652,7 @@ class _WeekViewState extends State<_WeekView> {
           ],
         ],
         if (w.topServices.isNotEmpty) ...[
-          const SectionHeader('Популярные услуги'),
+          SectionHeader(tr('Популярные услуги')),
           Panel(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Column(
@@ -656,7 +682,7 @@ class _WeekViewState extends State<_WeekView> {
           ),
         ],
         if (w.topDoctors.isNotEmpty) ...[
-          const SectionHeader('Больше всего приёмов'),
+          SectionHeader(tr('Больше всего приёмов')),
           for (final d in w.topDoctors) ...[
             Panel(
               padding: const EdgeInsets.all(12),
@@ -669,7 +695,7 @@ class _WeekViewState extends State<_WeekView> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(shortFio(d.name), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                        Text('${plural(d.visits, 'приём', 'приёма', 'приёмов')}, ${money(d.revenue)}', style: T.small),
+                        Text('${plural(d.visits, tr('приём'), tr('приёма'), tr('приёмов'))}, ${money(d.revenue)}', style: T.small),
                       ],
                     ),
                   ),
@@ -700,7 +726,7 @@ class _WeekBars extends StatelessWidget {
       builder: (context, c) {
         final slot = (c.maxWidth - _axisW) / math.max(days.length, 1);
         return Semantics(
-          label: 'Приёмы по дням: ${days.map((d) => '${weekdayShort(d.date)} ${dayMonth(d.date)}, ${d.visits}').join('; ')}',
+          label: tr('Приёмы по дням: {0}', [days.map((d) => '${weekdayShort(d.date)} ${dayMonth(d.date)}, ${d.visits}').join('; ')]),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: (e) {
@@ -771,7 +797,7 @@ class _BarsPainter extends CustomPainter {
           topLeft: Radius.circular(math.min(4, h)),
           topRight: Radius.circular(math.min(4, h)),
         );
-        canvas.drawRRect(r, Paint()..color = on ? Brand.turquoise : Brand.turquoise.withValues(alpha: 0.32));
+        canvas.drawRRect(r, Paint()..color = on ? Brand.primary : Brand.primary.withValues(alpha: 0.32));
       }
       if (on && grow > 0.9) {
         final v = _text('${d.visits}', size: 12.5, weight: FontWeight.w800, color: Brand.graphite);

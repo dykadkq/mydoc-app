@@ -14,7 +14,9 @@ export type AuditAction =
   | 'protocol_saved'
   | 'appointment_booked'
   | 'appointment_cancelled'
-  | 'appointment_moved';
+  | 'appointment_moved'
+  | 'guardian_confirmed'
+  | 'guardian_rejected';
 
 export type AuditEvent = {
   /** ISO time; the gateway passes its own clock. */

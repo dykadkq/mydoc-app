@@ -2,12 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../api/models.dart';
 import '../../state/app_state.dart';
+import '../../state/reminders.dart';
 import '../format.dart';
+import '../news.dart';
+import '../reviews.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'appointments_tab.dart';
 import 'catalog.dart';
+import 'contacts_screen.dart';
+import 'notifications_screen.dart';
 import 'quick_book.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 typedef BookFn = Future<void> Function({ClinicRef? clinic, Branch? branch, DoctorItem? doctor, String? category, ServiceItem? service, String? date});
 
@@ -37,7 +43,9 @@ class _Place {
 class _HomeTabState extends State<HomeTab> {
   String? _clinicId;
   int? _branchId;
-  String _filter = 'Все';
+  /// The doctors filter: a position, or [_all]. Not a word, so it survives a change of language.
+  static const _all = '*';
+  String _filter = _all;
   int _tick = 0;
 
   /// "Врач-терапевт" → "Терапевт", "Врач УЗИ-диагностики" → "УЗИ-диагностики".
@@ -48,10 +56,10 @@ class _HomeTabState extends State<HomeTab> {
 
   String get _greeting {
     final h = DateTime.now().hour;
-    if (h >= 5 && h < 12) return 'Доброе утро,';
-    if (h >= 12 && h < 18) return 'Добрый день,';
-    if (h >= 18 && h < 23) return 'Добрый вечер,';
-    return 'Доброй ночи,';
+    if (h >= 5 && h < 12) return tr('Доброе утро,');
+    if (h >= 12 && h < 18) return tr('Добрый день,');
+    if (h >= 18 && h < 23) return tr('Добрый вечер,');
+    return tr('Доброй ночи,');
   }
 
   /// Repeat visits the doctors recommended and waiting-list requests. Extra content: a failure hides it quietly.
@@ -68,12 +76,24 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
+  /// The latest attended visit of the last two weeks without a review. Extra content: a failure hides it quietly.
+  Future<Appointment?> _loadToRate() async {
+    final api = AppScope.read(context).api;
+    try {
+      final past = ((await api.get('/patient/appointments', query: {'scope': 'past'})) as List).map((e) => Appointment.fromJson(Json.from(e as Map)));
+      final since = ymd(DateTime.now().subtract(const Duration(days: 14)));
+      return past.where((a) => a.canReview && a.review == null && a.date.compareTo(since) >= 0).firstOrNull;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _leaveWaitlist(WaitEntry w, Future<void> Function() reload) async {
     final ok = await confirm(
       context,
-      title: 'Выйти из листа ожидания?',
-      text: 'Мы перестанем сообщать о свободном времени у врача ${shortFio(w.doctorName)} на ${dayMonth(w.date)}.',
-      ok: 'Выйти',
+      title: tr('Выйти из листа ожидания?'),
+      text: tr('Мы перестанем сообщать о свободном времени у врача {0} на {1}.', [shortFio(w.doctorName), dayMonth(w.date)]),
+      ok: tr('Выйти'),
       danger: true,
     );
     if (!ok || !mounted) return;
@@ -107,7 +127,7 @@ class _HomeTabState extends State<HomeTab> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Клиника и филиал', style: T.title.copyWith(fontSize: 20)),
+              Text(tr('Клиника и филиал'), style: T.title.copyWith(fontSize: 20)),
               const SizedBox(height: 12),
               for (final cl in p.clinics)
                 FutureBuilder<List<Branch>>(
@@ -132,7 +152,7 @@ class _HomeTabState extends State<HomeTab> {
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.place_outlined),
                           title: Text(b.name),
-                          trailing: cl.id == p.clinic.id && b.id == p.branch.id ? const Icon(Icons.check_circle_rounded, color: Brand.turquoise) : null,
+                          trailing: cl.id == p.clinic.id && b.id == p.branch.id ? const Icon(Icons.check_circle_rounded, color: Brand.primary) : null,
                           onTap: () => Navigator.pop(c, (cl.id, b.id)),
                         ),
                     ],
@@ -147,7 +167,7 @@ class _HomeTabState extends State<HomeTab> {
       setState(() {
         _clinicId = picked.$1;
         _branchId = picked.$2;
-        _filter = 'Все';
+        _filter = _all;
       });
     }
   }
@@ -164,9 +184,12 @@ class _HomeTabState extends State<HomeTab> {
       bottom: false,
       child: RefreshIndicator(
         onRefresh: () async => setState(() => _tick++),
-        child: ListView(
+        // One column, built once. A ListView would drop the sections that scroll far out of view and
+        // rebuild them on the way back: they would load again and change height, and the page would jump.
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
-          children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -179,18 +202,25 @@ class _HomeTabState extends State<HomeTab> {
                     ],
                   ),
                 ),
-                RoundIconButton(icon: Icons.search_rounded, tooltip: 'Найти врача или услугу', onTap: () => widget.onBook()),
+                RoundIconButton(icon: Icons.search_rounded, tooltip: tr('Найти врача или услугу'), onTap: () => widget.onBook()),
                 const SizedBox(width: 8),
-                RoundIconButton(icon: Icons.person_outline_rounded, tooltip: 'Профиль', onTap: () => widget.onOpenTab(3)),
+                NoticeBell(key: ValueKey('bell$_tick'), onOpenTab: widget.onOpenTab),
+                const SizedBox(width: 8),
+                RoundIconButton(icon: Icons.person_outline_rounded, tooltip: tr('Профиль'), onTap: () => widget.onOpenTab(3)),
               ],
             ),
             const SizedBox(height: 20),
             Loadable<List<Appointment>>(
               key: ValueKey('next$_tick'),
               compact: true,
-              load: () async => ((await api.get('/patient/appointments', query: {'scope': 'upcoming'})) as List)
-                  .map((e) => Appointment.fromJson(Json.from(e as Map)))
-                  .toList(),
+              load: () async {
+                final list = ((await api.get('/patient/appointments', query: {'scope': 'upcoming'})) as List)
+                    .map((e) => Appointment.fromJson(Json.from(e as Map)))
+                    .toList();
+                // Every fresh look at the visits re-plans the phone's reminders: moved or cancelled visits drop theirs.
+                if (app.remindersOn) Reminders.instance.schedule(list);
+                return list;
+              },
               builder: (context, list, reload) => list.isEmpty
                   ? _NoVisitCard(onBook: () => widget.onBook())
                   : _NextVisitCard(
@@ -249,21 +279,54 @@ class _HomeTabState extends State<HomeTab> {
                 },
               ),
             ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: Loadable<Appointment?>(
+                key: ValueKey('rate$_tick'),
+                compact: true,
+                load: _loadToRate,
+                builder: (context, a, reload) => a == null
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: ReviewPrompt(
+                          a: a,
+                          onRate: (stars) async {
+                            if (await showReviewSheet(context, a, rating: stars)) await reload();
+                          },
+                        ),
+                      ),
+              ),
+            ),
             const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
-                  child: _QuickAction(icon: Icons.add_rounded, label: 'Записаться', index: 0, onTap: () => widget.onBook()),
+                  child: _QuickAction(icon: Icons.add_rounded, label: tr('Записаться'), index: 0, onTap: () => widget.onBook()),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: _QuickAction(icon: Icons.description_outlined, label: 'Медкарта', index: 1, onTap: () => widget.onOpenTab(2)),
+                  child: _QuickAction(icon: Icons.description_outlined, label: tr('Медкарта'), index: 1, onTap: () => widget.onOpenTab(2)),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: _QuickAction(icon: Icons.history_rounded, label: 'История', index: 2, onTap: () => widget.onOpenTab(1)),
+                  child: _QuickAction(icon: Icons.history_rounded, label: tr('История'), index: 2, onTap: () => widget.onOpenTab(1)),
                 ),
               ],
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: Loadable<List<NewsItem>>(
+                key: ValueKey('news$_tick'),
+                compact: true,
+                // Extra content: without news the home screen simply has no strip.
+                load: () => loadNews(api, '/patient/news').catchError((_) => <NewsItem>[]),
+                builder: (context, items, _) => NewsStrip(items: items),
+              ),
             ),
             Loadable<_Place>(
               key: ValueKey('$_clinicId/$_branchId/$_tick'),
@@ -280,7 +343,7 @@ class _HomeTabState extends State<HomeTab> {
                       decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(18)),
                       child: Row(
                         children: [
-                          Icon(Icons.local_hospital_outlined, color: Brand.turquoiseInk, size: 22),
+                          Icon(Icons.local_hospital_outlined, color: Brand.primaryInk, size: 22),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(
@@ -299,8 +362,8 @@ class _HomeTabState extends State<HomeTab> {
                     ),
                   ),
                   SectionHeader(
-                    'Направления',
-                    action: 'Все услуги',
+                    tr('Направления'),
+                    action: tr('Все услуги'),
                     onAction: () => widget.onBook(clinic: p.clinic, branch: p.branch),
                   ),
                   Loadable<List<ServiceItem>>(
@@ -313,7 +376,7 @@ class _HomeTabState extends State<HomeTab> {
                       for (final s in services) {
                         if (!cats.contains(s.categoryName)) cats.add(s.categoryName);
                       }
-                      if (cats.isEmpty) return Text('Онлайн-запись в этом филиале пока закрыта.', style: T.caption);
+                      if (cats.isEmpty) return Text(tr('Онлайн-запись в этом филиале пока закрыта.'), style: T.caption);
                       return SizedBox(
                         height: 142,
                         child: ListView.separated(
@@ -330,19 +393,19 @@ class _HomeTabState extends State<HomeTab> {
                       );
                     },
                   ),
-                  const SectionHeader('Врачи'),
+                  SectionHeader(tr('Врачи')),
                   Loadable<List<DoctorItem>>(
                     compact: true,
                     load: () async => ((await api.get('/clinics/${p.clinic.id}/branches/${p.branch.id}/doctors')) as List)
                         .map((e) => DoctorItem.fromJson(Json.from(e as Map)))
                         .toList(),
                     builder: (context, doctors, _) {
-                      if (doctors.isEmpty) return Text('Свободного времени у врачей сейчас нет.', style: T.caption);
+                      if (doctors.isEmpty) return Text(tr('Свободного времени у врачей сейчас нет.'), style: T.caption);
                       final positions = [
-                        'Все',
+                        _all,
                         ...{for (final d in doctors) d.position}.where((p) => p.isNotEmpty),
                       ];
-                      final shown = _filter == 'Все' ? doctors : doctors.where((d) => d.position == _filter).toList();
+                      final shown = _filter == _all ? doctors : doctors.where((d) => d.position == _filter).toList();
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -354,7 +417,7 @@ class _HomeTabState extends State<HomeTab> {
                               separatorBuilder: (_, _) => const SizedBox(width: 8),
                               itemBuilder: (_, i) => ChoiceChip(
                                 label: Text(
-                                  _chipLabel(positions[i]),
+                                  positions[i] == _all ? tr('Все') : tr(_chipLabel(positions[i])),
                                   style: TextStyle(fontWeight: FontWeight.w700, color: _filter == positions[i] ? Colors.white : Brand.graphite),
                                 ),
                                 selected: _filter == positions[i],
@@ -377,7 +440,7 @@ class _HomeTabState extends State<HomeTab> {
                 ],
               ),
             ),
-          ],
+          ]),
         ),
       ),
     );
@@ -396,16 +459,16 @@ class _NextVisitCard extends StatelessWidget {
     final d = parseYmd(a.date);
     final now = DateTime.now();
     final days = DateTime(d.year, d.month, d.day).difference(DateTime(now.year, now.month, now.day)).inDays;
-    if (days <= 0) return 'сегодня';
-    if (days == 1) return 'завтра';
-    return 'через ${plural(days, 'день', 'дня', 'дней')}';
+    if (days <= 0) return tr('сегодня');
+    if (days == 1) return tr('завтра');
+    return tr('через {0}', [plural(days, tr('день'), tr('дня'), tr('дней'))]);
   }
 
   @override
   Widget build(BuildContext context) {
     const white70 = TextStyle(color: Colors.white70, fontSize: 13.5, fontWeight: FontWeight.w600);
     return Panel(
-      color: Brand.turquoise,
+      color: Brand.primary,
       radius: 28,
       onTap: onTap,
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
@@ -414,7 +477,7 @@ class _NextVisitCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Text('Ближайший приём', style: white70),
+              Text(tr('Ближайший приём'), style: white70),
               const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -441,7 +504,7 @@ class _NextVisitCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                'до ${a.timeTo}',
+                tr('до {0}', [a.timeTo]),
                 style: const TextStyle(color: Colors.white70, fontSize: 15, fontWeight: FontWeight.w700),
               ),
             ],
@@ -462,20 +525,29 @@ class _NextVisitCard extends StatelessWidget {
                       style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w800),
                     ),
                     Text(a.serviceNames, maxLines: 1, overflow: TextOverflow.ellipsis, style: white70),
+                    if (a.patient != null)
+                      Text(tr('Для ребёнка: {0}', [a.patient!.firstName]), style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800)),
                   ],
                 ),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const Icon(Icons.place_outlined, size: 16, color: Colors.white70),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text('${a.clinicName}, ${a.branchName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: white70),
-              ),
-            ],
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => showBranchSheet(context, clinicId: a.clinicId, clinicName: a.clinicName, branchId: a.branchId),
+            child: Row(
+              children: [
+                const Icon(Icons.place_outlined, size: 16, color: Colors.white70),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text('${a.clinicName}, ${a.branchName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: white70),
+                ),
+                const SizedBox(width: 6),
+                Text(tr('Как добраться'), style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
+              ],
+            ),
           ),
           if (more > 0) ...[
             const SizedBox(height: 12),
@@ -488,7 +560,7 @@ class _NextVisitCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Ещё ${plural(more, 'запись', 'записи', 'записей')}',
+                      tr('Ещё {0}', [plural(more, tr('запись'), tr('записи'), tr('записей'))]),
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13),
                     ),
                     const SizedBox(width: 4),
@@ -521,17 +593,17 @@ class _NoVisitCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Предстоящих записей нет', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                Text(tr('Предстоящих записей нет'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                 const SizedBox(height: 2),
-                Text('Выберите врача ниже или найдите услугу.', style: T.caption),
+                Text(tr('Выберите врача ниже или найдите услугу.'), style: T.caption),
               ],
             ),
           ),
           IconButton.filled(
             onPressed: onBook,
-            style: IconButton.styleFrom(backgroundColor: Brand.turquoise),
+            style: IconButton.styleFrom(backgroundColor: Brand.primary),
             icon: const Icon(Icons.add_rounded, color: Colors.white),
-            tooltip: 'Записаться',
+            tooltip: tr('Записаться'),
           ),
         ],
       ),

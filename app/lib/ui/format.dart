@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 final _money = NumberFormat.decimalPattern('ru');
 
@@ -11,22 +12,25 @@ String ymd(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
 String todayYmd() => ymd(DateTime.now());
 
 /// "12 декабря"
-String dayMonth(String date) => DateFormat('d MMMM', 'ru').format(parseYmd(date));
+String dayMonth(String date) => DateFormat('d MMMM', L.lang).format(parseYmd(date));
 
 /// "пт"
-String weekdayShort(String date) => DateFormat('EE', 'ru').format(parseYmd(date));
+String weekdayShort(String date) => DateFormat('EE', L.lang).format(parseYmd(date));
 
 /// "пятница, 12 декабря"
-String longDate(String date) => DateFormat('EEEE, d MMMM', 'ru').format(parseYmd(date));
+String longDate(String date) => DateFormat('EEEE, d MMMM', L.lang).format(parseYmd(date));
+
+/// "2 декабря 2026": dates in documents carry the year.
+String fullDate(String date) => DateFormat('d MMMM y', L.lang).format(parseYmd(date));
 
 /// "Сегодня", "Завтра" or "12 декабря"
 String relativeDay(String date) {
   final today = DateTime.now();
   final d = parseYmd(date);
   final diff = DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
-  if (diff == 0) return 'Сегодня';
-  if (diff == 1) return 'Завтра';
-  if (diff == -1) return 'Вчера';
+  if (diff == 0) return tr('Сегодня');
+  if (diff == 1) return tr('Завтра');
+  if (diff == -1) return tr('Вчера');
   return dayMonth(date);
 }
 
@@ -59,4 +63,4 @@ String shortFio(String fio) {
 }
 
 /// "декабрь 2026"
-String monthYear(String date) => DateFormat('LLLL yyyy', 'ru').format(parseYmd(date));
+String monthYear(String date) => DateFormat('LLLL yyyy', L.lang).format(parseYmd(date));

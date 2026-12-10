@@ -6,6 +6,9 @@ import type { DemoStateStore } from '../src/mydoc/persistent.ts';
 import type { MessageSender } from '../src/sender.ts';
 import type { LimitStore } from '../src/limits.ts';
 import type { AuditLog } from '../src/audit.ts';
+import type { ReviewStore } from '../src/reviews.ts';
+import type { NewsStore } from '../src/news.ts';
+import type { GuardianStore } from '../src/guardians.ts';
 
 /** Keeps every WhatsApp message instead of sending it. */
 export class CaptureSender implements MessageSender {
@@ -27,7 +30,7 @@ export type Res = { status: number; body: any };
  * One gateway instance. Pass the same `shared` stores to two setups to imitate two Edge Function
  * isolates: separate memory, common database.
  */
-export function setup(env: Record<string, string> = {}, now = () => NOW, shared: { store?: AccountStore; demoStore?: DemoStateStore; sender?: MessageSender; limits?: LimitStore; audit?: AuditLog } = {}) {
+export function setup(env: Record<string, string> = {}, now = () => NOW, shared: { store?: AccountStore; demoStore?: DemoStateStore; sender?: MessageSender; limits?: LimitStore; audit?: AuditLog; reviews?: ReviewStore; news?: NewsStore; guardians?: GuardianStore } = {}) {
   // Tests work on the scripted visits only; DEMO_TRAFFIC: '1' turns the background patients on.
   const { gateway, ready } = createGateway({ DEMO_TRAFFIC: '0', ...env }, {
     now,
@@ -36,6 +39,9 @@ export function setup(env: Record<string, string> = {}, now = () => NOW, shared:
     sender: shared.sender,
     limits: shared.limits,
     audit: shared.audit,
+    reviews: shared.reviews,
+    news: shared.news,
+    guardians: shared.guardians,
   });
   const handle = createHandler(gateway, ready);
   const call = async (method: string, path: string, opts: { body?: unknown; token?: string; headers?: Record<string, string> } = {}): Promise<Res> => {

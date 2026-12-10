@@ -57,3 +57,26 @@ test('the owner sees who opened a card or saved a protocol, with patients as num
 
   assert.equal((await call('GET', '/manager/clinics/samal/audit', { token: doc })).status, 403);
 });
+
+test('demo mode sends WhatsApp only to allowed numbers; others see the code on screen', async () => {
+  const { createGateway } = await import('../src/config.ts');
+  const { createHandler } = await import('../src/app.ts');
+  const { NOW } = await import('./helpers.ts');
+  const sent: string[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    if (String(url).includes('/sendMessage/')) sent.push(JSON.parse(String(init.body)).chatId);
+    return new Response('{"idMessage":"1"}', { status: 200 });
+  }) as unknown as typeof fetch;
+  const env = { DEMO_TRAFFIC: '0', GREEN_API_INSTANCE: '7201000001', GREEN_API_TOKEN: 'test-token', WHATSAPP_ALLOW: '+7 700 000 00 04' };
+  const { gateway, ready } = createGateway(env, { now: () => NOW, store: new MemoryStore(), fetchImpl });
+  const handle = createHandler(gateway, ready);
+  const ask = async (login: string) => (await handle(new Request('http://t/api/auth/code', { method: 'POST', body: JSON.stringify({ login }) }))).json();
+
+  const allowed = await ask('77000000004');
+  assert.deepEqual(sent, ['77000000004@c.us'], 'the team phone gets a real message');
+  assert.equal(allowed.demoCode, undefined, 'and no code on screen: it is read from WhatsApp');
+
+  const other = await ask('77000000002');
+  assert.equal(sent.length, 1, 'made-up demo numbers never get messages');
+  assert.match(other.demoCode, /^\d{6}$/);
+});

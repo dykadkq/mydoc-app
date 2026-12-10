@@ -1,3 +1,5 @@
+import 'package:mydoc_app/l10n/l10n.dart';
+
 // DTOs returned by the gateway. Field names follow the gateway JSON (camelCase).
 
 typedef Json = Map<String, dynamic>;
@@ -91,12 +93,35 @@ class Meta {
 }
 
 class Branch {
-  Branch(this.id, this.name);
+  Branch(this.id, this.name, {this.demo = false, this.address, this.phone, this.whatsapp, this.hours, this.lat, this.lon});
 
-  factory Branch.fromJson(Json j) => Branch(_int(j['id']), '${j['name']}');
+  factory Branch.fromJson(Json j) => Branch(
+        _int(j['id']),
+        '${j['name']}',
+        demo: j['demo'] == true,
+        address: _str(j['address']),
+        phone: _str(j['phone']),
+        whatsapp: _str(j['whatsapp']),
+        hours: _str(j['hours']),
+        lat: j['lat'] == null ? null : _num(j['lat']).toDouble(),
+        lon: j['lon'] == null ? null : _num(j['lon']).toDouble(),
+      );
 
   final int id;
   final String name;
+
+  /// A demo clinic's branch: the address and phone are made up.
+  final bool demo;
+
+  /// Contacts come from the clinic's settings in the gateway; any of them may be missing.
+  final String? address;
+  final String? phone;
+  final String? whatsapp;
+  final String? hours;
+  final double? lat;
+  final double? lon;
+
+  bool get hasPoint => lat != null && lon != null;
 }
 
 class ServiceItem {
@@ -114,7 +139,7 @@ class ServiceItem {
   factory ServiceItem.fromJson(Json j) => ServiceItem(
         id: _int(j['id']),
         name: '${j['name']}',
-        categoryName: '${j['categoryName'] ?? 'Другое'}',
+        categoryName: '${j['categoryName'] ?? tr('Другое')}',
         price: _num(j['price']),
         priceFrom: _num(j['priceFrom'] ?? j['price']),
         priceTo: _num(j['priceTo'] ?? j['price']),
@@ -192,6 +217,60 @@ class PatientBrief {
   final int id;
   final String fio;
   final int? age;
+
+  /// "Серикова Айсулу Ерлановна" → "Айсулу".
+  String get firstName => firstNameOf(fio);
+}
+
+String firstNameOf(String fio) {
+  final parts = fio.trim().split(RegExp(r'\s+'));
+  return parts.length > 1 ? parts[1] : fio;
+}
+
+/// A child whose card carries the parent's phone. [access] to the child's records: none, pending, confirmed, rejected.
+class Child {
+  Child({required this.clinicId, required this.clinicName, required this.id, required this.name, this.age, required this.access});
+
+  factory Child.fromJson(Json j) => Child(
+        clinicId: '${j['clinicId']}',
+        clinicName: '${j['clinicName']}',
+        id: _int(j['id']),
+        name: '${j['name']}',
+        age: j['age'] == null ? null : _int(j['age']),
+        access: '${j['access']}',
+      );
+
+  final String clinicId;
+  final String clinicName;
+  final int id;
+  final String name;
+  final int? age;
+  final String access;
+
+  String get firstName => firstNameOf(name);
+}
+
+/// The owner's view of a parent's request to open a child's records. The phone comes masked.
+class GuardianRequest {
+  GuardianRequest({required this.id, required this.childName, this.childAge, required this.parentName, required this.parentPhone, required this.status, required this.requestedAt});
+
+  factory GuardianRequest.fromJson(Json j) => GuardianRequest(
+        id: _int(j['id']),
+        childName: '${j['childName']}',
+        childAge: j['childAge'] == null ? null : _int(j['childAge']),
+        parentName: '${j['parentName']}',
+        parentPhone: '${j['parentPhone']}',
+        status: '${j['status']}',
+        requestedAt: DateTime.tryParse('${j['requestedAt']}')?.toLocal() ?? DateTime.now(),
+      );
+
+  final int id;
+  final String childName;
+  final int? childAge;
+  final String parentName;
+  final String parentPhone;
+  final String status;
+  final DateTime requestedAt;
 }
 
 class Appointment {
@@ -214,10 +293,13 @@ class Appointment {
     required this.isPast,
     required this.canChange,
     this.patient,
+    this.review,
+    this.canReview = false,
   });
 
   factory Appointment.fromJson(Json j) {
     final p = j['patient'];
+    final r = j['review'];
     return Appointment(
       id: _int(j['id']),
       clinicId: '${j['clinicId']}',
@@ -237,6 +319,8 @@ class Appointment {
       isPast: j['isPast'] == true,
       canChange: j['canChange'] == true,
       patient: p is Map ? PatientBrief(_int(p['id']), '${p['fio']}', p['age'] == null ? null : _int(p['age'])) : null,
+      review: r is Map ? VisitReview(_int(r['rating']), (r['tags'] as List? ?? const []).map((e) => '$e').toList(), '${r['comment'] ?? ''}') : null,
+      canReview: j['canReview'] == true,
     );
   }
 
@@ -259,6 +343,10 @@ class Appointment {
   final bool canChange;
   final PatientBrief? patient;
 
+  /// Past visits: the patient's own rating, and whether the visit can be rated (again).
+  final VisitReview? review;
+  final bool canReview;
+
   bool get isCancelled => status == 'cancelled';
   String get serviceNames => services.map((s) => s.name).join(', ');
 }
@@ -280,10 +368,14 @@ class Visit {
     required this.services,
     required this.sections,
     this.appointmentId,
+    this.clinicId = '',
+    this.demo = false,
   });
 
   factory Visit.fromJson(Json j) => Visit(
         id: _int(j['id']),
+        clinicId: '${j['clinicId'] ?? ''}',
+        demo: j['demo'] == true,
         clinicName: '${j['clinicName']}',
         branchName: '${j['branchName']}',
         date: '${j['date']}',
@@ -294,6 +386,10 @@ class Visit {
       );
 
   final int id;
+  final String clinicId;
+
+  /// From a fictional demo clinic: the PDF says so.
+  final bool demo;
   final String clinicName;
   final String branchName;
   final String date;
@@ -748,4 +844,37 @@ class WeekPulse {
   final List<TopService> topServices;
   final List<DoctorLoad> topDoctors;
   final List<String> tips;
+}
+
+class VisitReview {
+  VisitReview(this.rating, this.tags, this.comment);
+
+  final int rating;
+  final List<String> tags;
+  final String comment;
+}
+
+/// The owner's view of reviews: no authors.
+class ReviewSummary {
+  ReviewSummary({required this.days, required this.count, this.average, required this.stars, required this.tags, required this.doctors, required this.latest});
+
+  factory ReviewSummary.fromJson(Json j) => ReviewSummary(
+        days: _int(j['days']),
+        count: _int(j['count']),
+        average: j['average'] == null ? null : _num(j['average']).toDouble(),
+        stars: (j['stars'] as List? ?? const [0, 0, 0, 0, 0]).map((e) => _int(e)).toList(),
+        tags: _list(j['tags']).map((t) => (tag: '${t['tag']}', count: _int(t['count']))).toList(),
+        doctors: _list(j['doctors']).map((d) => (name: '${d['name']}', average: _num(d['average']).toDouble(), count: _int(d['count']))).toList(),
+        latest: _list(j['latest'])
+            .map((c) => (rating: _int(c['rating']), comment: '${c['comment']}', doctorName: '${c['doctorName']}', date: '${c['date']}'))
+            .toList(),
+      );
+
+  final int days;
+  final int count;
+  final double? average;
+  final List<int> stars;
+  final List<({String tag, int count})> tags;
+  final List<({String name, double average, int count})> doctors;
+  final List<({int rating, String comment, String doctorName, String date})> latest;
 }

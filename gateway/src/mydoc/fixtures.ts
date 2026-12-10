@@ -4,6 +4,7 @@
  */
 
 import type { RawBranch, RawCategory, RawPatient, RawService } from './api.ts';
+import type { BranchContact } from '../service.ts';
 
 export type StaffSeed = {
   id: number;
@@ -198,12 +199,15 @@ const BEREKE: ClinicSeed = {
   patients: [
     patient(555, 1, 'Серикова Алия Каиратовна', '1990-05-15', 0, '+7 700 000 00 01', '900515400017'),
     patient(556, 1, 'Ахметова Динара Сериковна', '1988-03-12', 0, '+7 700 000 00 02', '880312400035'),
+    // Aliya's daughter: the card carries her mother's number, as children's cards usually do.
+    patient(557, 1, 'Серикова Айсулу Ерлановна', '2020-05-14', 0, '+7 700 000 00 01', '200514600013'),
   ],
   journal: [
     { patient_id: 555, master_id: 22, branch_id: 1, service_ids: [601], workday: -10, time: '12:00', status: 2 },
     { patient_id: 555, master_id: 22, branch_id: 1, service_ids: [602], workday: 3, time: '16:30', status: 4 },
     { patient_id: 556, master_id: 22, branch_id: 1, service_ids: [601], workday: 1, time: '18:00', status: 1 },
     { patient_id: 555, master_id: 23, branch_id: 1, service_ids: [701], workday: 0, time: '11:00', status: 1 },
+    { patient_id: 557, master_id: 21, branch_id: 1, service_ids: [501], workday: -6, time: '09:30', status: 2 },
   ],
   seeing: [
     {
@@ -212,6 +216,14 @@ const BEREKE: ClinicSeed = {
         ['Жалобы', 'Жалоб нет, плановый осмотр.'],
         ['Заключение', 'Гинекологически здорова.'],
         ['Назначения и рекомендации', 'Плановый осмотр через 12 месяцев.'],
+      ],
+    },
+    {
+      journal: 4,
+      sections: [
+        ['Жалобы', 'Насморк и кашель три дня, температура до 37,5 °C.'],
+        ['Заключение', 'ОРВИ, лёгкое течение.'],
+        ['Назначения и рекомендации', 'Обильное тёплое питьё, промывание носа солевым раствором. Повторный осмотр, если температура поднимется выше 38 °C.'],
       ],
     },
   ],
@@ -258,3 +270,17 @@ export const DEMO_ACCOUNTS: {
   { phone: '77000000004', role: 'doctor', password: 'doctor2026', name: 'Ким Сергей Викторович', label: 'УЗИ-диагност, одна клиника', links: { samal: 8 }, email: 'kim@mydoc.demo' },
   { phone: '77000000009', role: 'manager', password: 'admin2026', name: 'Руководитель демо-клиник', label: 'обе демо-клиники', links: { samal: 1, bereke: 1 }, email: 'admin@mydoc.demo' },
 ];
+
+/**
+ * Fictional addresses of the demo branches, on real Almaty streets so the map and the route buttons can be
+ * shown. No clinic works there; the app marks them as demo. Phone numbers use the unassigned 000 range.
+ */
+export const DEMO_CONTACTS: Record<string, Record<number, BranchContact>> = {
+  samal: {
+    1: { address: 'Алматы, пр. Абая, 52', phone: '+77270000001', hours: 'Пн–Пт 8:00–20:00, Сб 9:00–15:00', lat: 43.2404, lon: 76.9289 },
+    2: { address: 'Алматы, ул. Жамбыла, 114', phone: '+77270000002', hours: 'Пн–Сб 9:00–19:00', lat: 43.2474, lon: 76.933 },
+  },
+  bereke: {
+    1: { address: 'Алматы, ул. Гоголя, 39', phone: '+77270000003', hours: 'Ежедневно 8:00–21:00', lat: 43.2585, lon: 76.9415 },
+  },
+};

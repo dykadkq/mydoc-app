@@ -80,7 +80,14 @@ const routes: Route[] = [
     return gw.book(
       s,
       p[0],
-      { branchId: int(b, 'branchId')!, serviceId: int(b, 'serviceId')!, doctorId: int(b, 'doctorId')!, date: str(b, 'date', { required: true }), time: str(b, 'time', { required: true }) },
+      {
+        branchId: int(b, 'branchId')!,
+        serviceId: int(b, 'serviceId')!,
+        doctorId: int(b, 'doctorId')!,
+        date: str(b, 'date', { required: true }),
+        time: str(b, 'time', { required: true }),
+        patientId: int(b, 'patientId', false),
+      },
       req.headers.get('idempotency-key'),
     );
   }],
@@ -90,6 +97,15 @@ const routes: Route[] = [
     const b = await body();
     return gw.moveByPatient(s, p[0], n(p[1]), { date: str(b, 'date', { required: true }), time: str(b, 'time', { required: true }), doctorId: int(b, 'doctorId', false) });
   }],
+  ['POST', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)\/review$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.reviewVisit(s, p[0], n(p[1]), { rating: b.rating, tags: b.tags, comment: b.comment });
+  }],
+  ['GET', /^\/patient\/news$/, async ({ gw, session }) => gw.patientNews(await session())],
+  ['GET', /^\/patient\/children$/, async ({ gw, session }) => gw.patientChildren(await session())],
+  ['POST', /^\/patient\/children\/([\w-]+)\/(\d+)\/access$/, async ({ gw, p, session }) => gw.requestChildAccess(await session(), p[0], n(p[1]))],
+  ['GET', /^\/patient\/children\/([\w-]+)\/(\d+)\/visits$/, async ({ gw, p, session }) => gw.childVisits(await session(), p[0], n(p[1]))],
   ['GET', /^\/patient\/visits$/, async ({ gw, session }) => gw.patientVisits(await session())],
   ['GET', /^\/patient\/followups$/, async ({ gw, session }) => gw.patientFollowUps(await session())],
   ['GET', /^\/patient\/waitlist$/, async ({ gw, session }) => gw.myWaitlist(await session())],
@@ -129,6 +145,21 @@ const routes: Route[] = [
     const q = url.searchParams;
     return gw.clinicPulse(s, p[0], q.get('date') || undefined, int(q, 'branchId', false));
   }],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/guardians$/, async ({ gw, p, session }) => gw.clinicGuardians(await session(), p[0])],
+  ['POST', /^\/manager\/clinics\/([\w-]+)\/guardians\/(\d+)$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.decideGuardian(s, p[0], n(p[1]), b.decision);
+  }],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/news$/, async ({ gw, p, session }) => gw.clinicNews(await session(), p[0])],
+  ['POST', /^\/manager\/clinics\/([\w-]+)\/news$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.publishNews(s, p[0], { title: b.title, body: b.body });
+  }],
+  ['DELETE', /^\/manager\/clinics\/([\w-]+)\/news\/([\w-]+)$/, async ({ gw, p, session }) => gw.deleteNews(await session(), p[0], p[1])],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/reviews$/, async ({ gw, p, url, session }) =>
+    gw.clinicReviews(await session(), p[0], int(url.searchParams, 'days', false) ?? 30)],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/audit$/, async ({ gw, p, url, session }) =>
     gw.clinicAudit(await session(), p[0], url.searchParams.get('date') || undefined)],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/week$/, async ({ gw, p, url, session }) => {

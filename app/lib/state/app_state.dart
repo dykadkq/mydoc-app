@@ -5,17 +5,21 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// Who is signed in. The session token is kept in Keychain (iOS) / Keystore (Android).
 class AppState extends ChangeNotifier {
   AppState(this.api) {
-    api.onSessionExpired = () => _clear(notice: 'Сессия истекла. Войдите снова.');
+    api.onSessionExpired = () => _clear(notice: tr('Сессия истекла. Войдите снова.'));
   }
 
   final Api api;
   static const _storage = FlutterSecureStorage();
   static const _key = 'mydoc_session';
   static const _themeKey = 'mydoc_theme';
+  static const _remindersKey = 'mydoc_reminders';
+  static const _langKey = 'mydoc_lang';
+  static const _seenKey = 'mydoc_seen_notices';
 
   Session? session;
   Meta? meta;
@@ -33,9 +37,44 @@ class AppState extends ChangeNotifier {
     await _storage.write(key: _themeKey, value: mode);
   }
 
+  /// The interface language: 'ru' or 'kk'. Chosen on the welcome screen or in the profile.
+  String lang = 'ru';
+
+  Future<void> setLang(String value) async {
+    lang = value == 'kk' ? 'kk' : 'ru';
+    notifyListeners();
+    await _storage.write(key: _langKey, value: lang);
+  }
+
+  /// Appointment reminders on this phone (the evening before and 2 hours before). Off until the user turns them on.
+  bool remindersOn = false;
+
+  Future<void> setRemindersOn(bool on) async {
+    remindersOn = on;
+    notifyListeners();
+    await _storage.write(key: _remindersKey, value: on ? '1' : '0');
+  }
+
+  /// Notices the user has already seen in the notification centre (by id), so the bell counts only new ones.
+  Set<String> seenNotices = {};
+
+  Future<void> markNoticesSeen(Iterable<String> ids) async {
+    final before = seenNotices.length;
+    seenNotices = {...seenNotices, ...ids};
+    if (seenNotices.length == before) return;
+    // Old ids fall off: a few hundred are plenty for weeks of notices.
+    if (seenNotices.length > 300) seenNotices = seenNotices.skip(seenNotices.length - 300).toSet();
+    notifyListeners();
+    await _storage.write(key: _seenKey, value: jsonEncode(seenNotices.toList()));
+  }
+
   Future<void> init() async {
     try {
       themeMode = await _storage.read(key: _themeKey) ?? 'system';
+      remindersOn = await _storage.read(key: _remindersKey) == '1';
+      lang = await _storage.read(key: _langKey) == 'kk' ? 'kk' : 'ru';
+      final seen = await _storage.read(key: _seenKey);
+      if (seen != null) seenNotices = (jsonDecode(seen) as List).map((e) => '$e').toSet();
       notifyListeners();
     } catch (_) {
       themeMode = 'system';

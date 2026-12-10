@@ -7,6 +7,7 @@ import '../format.dart';
 import '../motion.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// Books a visit whose doctor, service, day and time are already known (a repeat visit, a freed slot):
 /// one sheet to check and confirm. Returns true when booked.
@@ -83,7 +84,7 @@ class _QuickBookSheetState extends State<_QuickBookSheet> {
     } catch (e) {
       if (!mounted) return;
       final taken = e is ApiException && e.status == 409;
-      showMessage(context, taken ? 'Это время только что заняли. Выберите другое.' : errorText(e), error: true);
+      showMessage(context, taken ? tr('Это время только что заняли. Выберите другое.') : errorText(e), error: true);
       if (taken) Navigator.pop(context, false);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -109,13 +110,13 @@ class _QuickBookSheetState extends State<_QuickBookSheet> {
               ),
             ),
             const SizedBox(height: 14),
-            Text('Вы записаны', textAlign: TextAlign.center, style: T.title),
+            Text(tr('Вы записаны'), textAlign: TextAlign.center, style: T.title),
             const SizedBox(height: 4),
             Text('${longDate(widget.date)}, ${widget.time}', textAlign: TextAlign.center, style: T.caption.copyWith(fontSize: 15)),
             const SizedBox(height: 6),
-            Text('Запись уже в журнале клиники, напоминание придёт в WhatsApp.', textAlign: TextAlign.center, style: T.small),
+            Text(tr('Запись уже в журнале клиники, напоминание придёт в WhatsApp.'), textAlign: TextAlign.center, style: T.small),
             const SizedBox(height: 20),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Готово')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Готово'))),
           ] else ...[
             Row(children: [
               Avatar(name: d.name, photo: d.photo, size: 60, radius: 18),
@@ -152,7 +153,7 @@ class _QuickBookSheetState extends State<_QuickBookSheet> {
               onPressed: _busy ? null : _book,
               child: _busy
                   ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white))
-                  : Text('Записаться на ${widget.time}'),
+                  : Text(tr('Записаться на {0}', [widget.time])),
             ),
           ],
         ]),
@@ -163,7 +164,7 @@ class _QuickBookSheetState extends State<_QuickBookSheet> {
 
 /// Time chips: a tap opens the confirmation sheet.
 class _TimeChips extends StatelessWidget {
-  const _TimeChips({required this.times, required this.onPick, this.color = Brand.turquoise});
+  const _TimeChips({required this.times, required this.onPick, this.color = Brand.primary});
 
   final List<String> times;
   final ValueChanged<String> onPick;
@@ -202,11 +203,11 @@ class FollowUpCard extends StatelessWidget {
     final moved = f.slotDate != f.recommendedDate;
     final String lead;
     if (f.overdue) {
-      lead = 'Срок повторного приёма был ${dayMonth(f.recommendedDate)}. Ближайшее свободное время, ${relativeDay(f.slotDate).toLowerCase()}:';
+      lead = tr('Срок повторного приёма был {0}. Ближайшее свободное время, {1}:', [dayMonth(f.recommendedDate), relativeDay(f.slotDate).toLowerCase()]);
     } else if (moved) {
-      lead = 'На ${dayMonth(f.recommendedDate)} мест нет. Ближайшее время, ${relativeDay(f.slotDate).toLowerCase()}:';
+      lead = tr('На {0} мест нет. Ближайшее время, {1}:', [dayMonth(f.recommendedDate), relativeDay(f.slotDate).toLowerCase()]);
     } else {
-      lead = 'Врач советует прийти ${relativeDay(f.recommendedDate).toLowerCase()}. Свободно:';
+      lead = tr('Врач советует прийти {0}. Свободно:', [relativeDay(f.recommendedDate).toLowerCase()]);
     }
     return Panel(
       radius: 24,
@@ -215,8 +216,8 @@ class FollowUpCard extends StatelessWidget {
         Row(children: [
           TintIcon(Icons.event_repeat_rounded, tint: Brand.emeraldTint, color: Brand.emeraldInk, size: 34),
           const SizedBox(width: 10),
-          const Expanded(child: Text('Повторный приём', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
-          Text('после ${dayMonth(f.visitDate)}', style: T.small),
+          Expanded(child: Text(tr('Повторный приём'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
+          Text(tr('после {0}', [dayMonth(f.visitDate)]), style: T.small),
         ]),
         const SizedBox(height: 14),
         Row(children: [
@@ -231,7 +232,7 @@ class FollowUpCard extends StatelessWidget {
         ]),
         const SizedBox(height: 12),
         if (f.times.isEmpty)
-          Text('Свободного времени в ближайшие дни нет.', style: T.caption)
+          Text(tr('Свободного времени в ближайшие дни нет.'), style: T.caption)
         else ...[
           Text(lead, style: T.caption),
           const SizedBox(height: 10),
@@ -248,7 +249,7 @@ class FollowUpCard extends StatelessWidget {
                 service: f.service,
                 date: f.slotDate,
                 time: t,
-                note: 'Повторный приём по рекомендации врача после визита ${dayMonth(f.visitDate)}.',
+                note: tr('Повторный приём по рекомендации врача после визита {0}.', [dayMonth(f.visitDate)]),
               );
               if (ok) onBooked();
             },
@@ -259,7 +260,7 @@ class FollowUpCard extends StatelessWidget {
           child: TextButton(
             onPressed: onOtherTime,
             style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), foregroundColor: Brand.emeraldInk),
-            child: const Text('Другой день или время'),
+            child: Text(tr('Другой день или время')),
           ),
         ),
       ]),
@@ -297,11 +298,11 @@ class WaitCard extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Ждём отмену: ${dayMonth(w.date)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+              Text(tr('Ждём отмену: {0}', [dayMonth(w.date)]), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
               Text('${shortFio(w.doctorName)}, ${w.serviceName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.small),
             ]),
           ),
-          IconButton(onPressed: onLeave, tooltip: 'Выйти из листа ожидания', icon: Icon(Icons.close_rounded, color: Brand.mist)),
+          IconButton(onPressed: onLeave, tooltip: tr('Выйти из листа ожидания'), icon: Icon(Icons.close_rounded, color: Brand.mist)),
         ]),
       );
     }
@@ -321,8 +322,8 @@ class WaitCard extends StatelessWidget {
             child: TintIcon(Icons.notifications_active_rounded, tint: Brand.coralTint, color: Brand.coralInk, size: 34),
           ),
           const SizedBox(width: 10),
-          Expanded(child: Text('Освободилось время, ${relativeDay(w.date).toLowerCase()}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
-          IconButton(onPressed: onLeave, tooltip: 'Выйти из листа ожидания', icon: Icon(Icons.close_rounded, color: Brand.mist)),
+          Expanded(child: Text(tr('Освободилось время, {0}', [relativeDay(w.date).toLowerCase()]), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
+          IconButton(onPressed: onLeave, tooltip: tr('Выйти из листа ожидания'), icon: Icon(Icons.close_rounded, color: Brand.mist)),
         ]),
         const SizedBox(height: 8),
         Padding(
@@ -352,13 +353,13 @@ class WaitCard extends StatelessWidget {
                   service: _service,
                   date: w.date,
                   time: t,
-                  note: 'Кто-то отменил запись. Время достанется тому, кто подтвердит первым.',
+                  note: tr('Кто-то отменил запись. Время достанется тому, кто подтвердит первым.'),
                 );
                 if (ok) onBooked();
               },
             ),
             const SizedBox(height: 10),
-            Text('Окно получит тот, кто запишется первым.', style: T.small),
+            Text(tr('Окно получит тот, кто запишется первым.'), style: T.small),
           ]),
         ),
       ]),

@@ -4,6 +4,7 @@ import '../../api/models.dart';
 import '../format.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// Icon for a service category or a doctor's position, by keywords in its Russian name.
 IconData categoryIcon(String name) {
@@ -25,12 +26,12 @@ IconData categoryIcon(String name) {
 String? categoryImage(String name) {
   final n = name.toLowerCase();
   const dir = 'assets/images/categories';
-  if (n.contains('узи')) return '$dir/ultrasound.jpg';
-  if (n.contains('кардио') || n.contains('экг')) return '$dir/cardio.jpg';
-  if (n.contains('педиат') || n.contains('дет')) return '$dir/pediatrics.jpg';
-  if (n.contains('гинек') || n.contains('акуш')) return '$dir/gynecology.jpg';
-  if (n.contains('справк')) return '$dir/certificate.jpg';
-  if (n.contains('терап')) return '$dir/therapy.jpg';
+  if (n.contains('узи')) return '$dir/ultrasound.png';
+  if (n.contains('кардио') || n.contains('экг')) return '$dir/cardio.png';
+  if (n.contains('педиат') || n.contains('дет')) return '$dir/pediatrics.png';
+  if (n.contains('гинек') || n.contains('акуш')) return '$dir/gynecology.png';
+  if (n.contains('справк')) return '$dir/certificate.png';
+  if (n.contains('терап')) return '$dir/therapy.png';
   return null;
 }
 
@@ -61,9 +62,9 @@ class CategoryBadge extends StatelessWidget {
   }
 }
 
-/// Turquoise, coral, emerald, amber: picked by position so neighbouring tiles differ.
+/// Violet, coral, emerald, amber: picked by position so neighbouring tiles differ.
 (Color, Color) tintAt(int i) => switch (i % 4) {
-      0 => (Brand.turquoiseTint, Brand.turquoiseInk),
+      0 => (Brand.primaryTint, Brand.primaryInk),
       1 => (Brand.coralTint, Brand.coralInk),
       2 => (Brand.emeraldTint, Brand.emeraldInk),
       _ => (Brand.amberTint, Brand.amberInk),
@@ -86,7 +87,7 @@ class CategoryTile extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           CategoryBadge(name: name, index: index, size: 64),
           const SizedBox(height: 10),
-          Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, height: 1.2)),
+          Text(tr(name), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, height: 1.2)),
         ]),
       ),
     );
@@ -95,11 +96,11 @@ class CategoryTile extends StatelessWidget {
 
 /// Doctor with photo, rating and a booking button, in the spirit of the reference layout.
 class DoctorCard extends StatelessWidget {
-  const DoctorCard({super.key, required this.d, required this.onBook, this.buttonLabel = 'Записаться'});
+  const DoctorCard({super.key, required this.d, required this.onBook, this.buttonLabel});
 
   final DoctorItem d;
   final VoidCallback onBook;
-  final String buttonLabel;
+  final String? buttonLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -119,12 +120,12 @@ class DoctorCard extends StatelessWidget {
               ],
             ]),
             const SizedBox(height: 2),
-            Text(d.position, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.caption),
+            Text(tr(d.position), maxLines: 1, overflow: TextOverflow.ellipsis, style: T.caption),
             const SizedBox(height: 4),
             Text(
               [
-                if (d.price != null) 'от ${money(d.price!)}',
-                if (d.reviewsCount > 0) plural(d.reviewsCount, 'отзыв', 'отзыва', 'отзывов') else 'Новый врач',
+                if (d.price != null) tr('от {0}', [money(d.price!)]),
+                if (d.reviewsCount > 0) plural(d.reviewsCount, tr('отзыв'), tr('отзыва'), tr('отзывов')) else tr('Новый врач'),
               ].join(', '),
               style: T.small,
             ),
@@ -134,7 +135,7 @@ class DoctorCard extends StatelessWidget {
               child: FilledButton(
                 onPressed: onBook,
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 20), textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
-                child: Text(buttonLabel),
+                child: Text(buttonLabel ?? tr('Записаться')),
               ),
             ),
           ]),

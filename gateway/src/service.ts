@@ -11,15 +11,40 @@ import type { MessageSender } from './sender.ts';
 import type { WaitEntry, WaitlistStore } from './waitlist.ts';
 import type { LimitStore } from './limits.ts';
 import type { AuditAction, AuditLog } from './audit.ts';
+import { REVIEW_TAGS, REVIEW_WINDOW_DAYS, demoReviewRows, summarize } from './reviews.ts';
+import type { ReviewRow, ReviewStore } from './reviews.ts';
+import { demoNewsRows } from './news.ts';
+import type { NewsStore } from './news.ts';
+import type { GuardianRow, GuardianStore } from './guardians.ts';
 import { dayPulse, weekPulse } from './pulse.ts';
 import type { People } from './pulse.ts';
 import { TEMPLATES, buildDetails, findTemplate } from './templates.ts';
 import { hashPassword, maskPhone, normPhone, randomDigits, randomPassword, sha256Hex, signToken, verifyPassword, verifyToken } from './crypto.ts';
 import { addDays, ageOn, isDate, isTime, localDayStartTs, nowLocalSec, secToHHMM, toRuDate, todayLocal, tsToLocalDate, tsToLocalTime } from './time.ts';
 
-export type ClinicRuntime = { id: string; name: string; api: MyDocApi; countryId: number; sourceId: number };
+/** How to reach a branch. MyDoc does not keep this, so it comes from the gateway's clinic settings. */
+export type BranchContact = { address: string; phone?: string | null; whatsapp?: string | null; hours?: string | null; lat?: number | null; lon?: number | null };
 
-export type Session = { v: 1; role: Role; phone: string; name: string; links: Record<string, number>; exp: number };
+export type ClinicRuntime = {
+  id: string;
+  name: string;
+  api: MyDocApi;
+  countryId: number;
+  sourceId: number;
+  /** Branch id → address, phone, hours and map point. */
+  contacts?: Record<number, BranchContact>;
+};
+
+export type Session = {
+  v: 1;
+  role: Role;
+  phone: string;
+  name: string;
+  links: Record<string, number>;
+  /** Patients only: children's cards that carry this phone, per clinic. Missing in tokens issued before families. */
+  kids?: Record<string, number[]>;
+  exp: number;
+};
 
 export type Deps = {
   clinics: ClinicRuntime[];
@@ -28,6 +53,9 @@ export type Deps = {
   /** Failed sign-ins and code sends, shared by every isolate. */
   limits: LimitStore;
   audit: AuditLog;
+  reviews: ReviewStore;
+  news: NewsStore;
+  guardians: GuardianStore;
   sender: MessageSender;
   secret: string;
   demo: boolean;
@@ -77,12 +105,17 @@ export type AppointmentDto = {
   isPast: boolean;
   canChange: boolean;
   patient?: { id: number; fio: string; age: number | null };
+  /** Past visits only: the patient's own rating, and whether the visit can be rated (or rated again). */
+  review?: { rating: number; tags: string[]; comment: string } | null;
+  canReview?: boolean;
 };
 
 export type VisitDto = {
   id: number;
   clinicId: string;
   clinicName: string;
+  /** From a fictional demo clinic. */
+  demo: boolean;
   branchName: string;
   date: string;
   doctorName: string;
@@ -188,9 +221,9 @@ export class Gateway {
   // ============ sessions ============
 
   /** `how` marks a sign-in (it goes to the audit log); a refreshed session after a booking passes nothing. */
-  private async issue(role: Role, phone: string, name: string, links: Record<string, number>, how?: 'password' | 'code' | 'switch') {
+  private async issue(role: Role, phone: string, name: string, links: Record<string, number>, how?: 'password' | 'code' | 'switch', kids?: Record<string, number[]>) {
     const exp = Math.floor(this.now / 1000) + this.deps.sessionTtlSec;
-    const session: Session = { v: 1, role, phone, name, links, exp };
+    const session: Session = { v: 1, role, phone, name, links, ...(kids ? { kids } : {}), exp };
     if (how) await this.audit({ role, phone, name }, 'login', null, null, { method: how });
     return {
       token: await signToken(session, this.deps.secret),
@@ -276,17 +309,66 @@ export class Gateway {
 
   /** Finds the patient's cards in every connected clinic by the WhatsApp phone number. */
   private async findPatientCards(phone: string): Promise<Map<string, RawPatient>> {
-    const cards = new Map<string, RawPatient>();
-    for (const c of this.deps.clinics) {
+    return (await this.findFamily(phone)).self;
+  }
+
+  /**
+   * Cards with this phone in every clinic. The person's own card is an adult one (children's cards often
+   * carry a parent's number); the cards of minors are the children. A clinic with only a child's card
+   * keeps the old behaviour: that card is the person's own.
+   */
+  private async findFamily(phone: string, only?: string[]): Promise<{ self: Map<string, RawPatient>; kids: Map<string, RawPatient[]> }> {
+    const self = new Map<string, RawPatient>();
+    const kids = new Map<string, RawPatient[]>();
+    const today = todayLocal(this.now);
+    const minor = (p: RawPatient) => (ageOn(p.dob, today) ?? 99) < 18;
+    for (const c of this.deps.clinics.filter((x) => !only || only.includes(x.id))) {
       try {
-        const list = await c.api.patients({ phone });
-        const match = list.filter((p) => normPhone(p.phone) === phone).sort((a, b) => (b.online_access ?? 1) - (a.online_access ?? 1))[0];
-        if (match) cards.set(c.id, match);
+        const list = (await c.api.patients({ phone })).filter((p) => normPhone(p.phone) === phone);
+        const own = list.sort((a, b) => Number(minor(a)) - Number(minor(b)) || (b.online_access ?? 1) - (a.online_access ?? 1))[0];
+        if (!own) continue;
+        self.set(c.id, own);
+        const children = list.filter((p) => p.id !== own.id && minor(p));
+        if (children.length) kids.set(c.id, children);
       } catch (e) {
         console.error(`patients lookup failed for clinic ${c.id}`, e);
       }
     }
-    return cards;
+    return { self, kids };
+  }
+
+  private kidIds(kids: Map<string, RawPatient[]>): Record<string, number[]> {
+    return Object.fromEntries([...kids].map(([id, list]) => [id, list.map((p) => p.id)]));
+  }
+
+  /**
+   * The children of a patient session, with their cards. A token from before families carries no list:
+   * with `lookup` the children are found by phone in the patient's own clinics (a slow call on a live
+   * clinic, so only for explicit actions); without it such a token simply has no children.
+   */
+  private async childrenOf(s: Session, lookup = false): Promise<{ c: ClinicRuntime; p: RawPatient }[]> {
+    if (s.role !== 'patient') return [];
+    const out: { c: ClinicRuntime; p: RawPatient }[] = [];
+    if (s.kids === undefined) {
+      if (!lookup) return out;
+      for (const [clinicId, list] of (await this.findFamily(s.phone, Object.keys(s.links))).kids) for (const p of list) out.push({ c: this.clinic(clinicId), p });
+      return out;
+    }
+    for (const [clinicId, ids] of Object.entries(s.kids)) {
+      const c = this.deps.clinics.find((x) => x.id === clinicId);
+      if (!c) continue;
+      for (const id of ids) {
+        const [p] = await c.api.patients({ id });
+        if (p && normPhone(p.phone) === s.phone) out.push({ c, p });
+      }
+    }
+    return out;
+  }
+
+  private async childIn(s: Session, clinicId: string, childId: number) {
+    const kid = (await this.childrenOf(s, true)).find((k) => k.c.id === clinicId && k.p.id === childId);
+    if (!kid) throw new HttpError(404, 'Ребёнок не найден среди ваших карточек.', 'not_found');
+    return kid;
   }
 
   private linksOf(cards: Map<string, RawPatient>): Record<string, number> {
@@ -304,11 +386,11 @@ export class Gateway {
       await this.registerFail(key);
       throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
     }
-    const cards = await this.findPatientCards(phone);
-    if (!cards.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
+    const family = await this.findFamily(phone);
+    if (!family.self.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
     await this.clearFails(key);
-    const name = [...cards.values()][0].fio;
-    return this.issue('patient', phone, name, this.linksOf(cards), 'password');
+    const name = [...family.self.values()][0].fio;
+    return this.issue('patient', phone, name, this.linksOf(family.self), 'password', this.kidIds(family.kids));
   }
 
   /**
@@ -327,7 +409,8 @@ export class Gateway {
     const password = randomPassword(8);
     await this.deps.store.put({ phone, role: 'patient', password_hash: await hashPassword(password), links: {}, display_name: [...cards.values()][0].fio });
     const delivered = await this.deps.sender.send(phone, `MyDoc: ваш пароль для входа в приложение — ${password}. Никому его не сообщайте.`);
-    if (this.deps.demo) answer.demoPassword = password;
+    // Shown on screen only in demo mode and only when WhatsApp did not deliver it.
+    if (this.deps.demo && !delivered) answer.demoPassword = password;
     else if (!delivered) throw new HttpError(503, 'Не удалось отправить сообщение в WhatsApp. Попробуйте позже.', 'delivery_failed');
     return answer;
   }
@@ -364,7 +447,7 @@ export class Gateway {
     const code = randomDigits(6);
     await this.deps.store.putOtp({ phone, code_hash: await sha256Hex(`${phone}:${code}:${this.deps.secret}`), expires_at: this.now + CODE_TTL_MS, attempts: 0 });
     const delivered = await this.deps.sender.send(phone, `MyDoc: код для входа — ${code}. Действует 5 минут.`);
-    if (this.deps.demo) answer.demoCode = code;
+    if (this.deps.demo && !delivered) answer.demoCode = code;
     else if (!delivered) throw new HttpError(503, 'Не удалось отправить код в WhatsApp. Попробуйте позже.', 'delivery_failed');
     return answer;
   }
@@ -414,9 +497,9 @@ export class Gateway {
   }
 
   private async patientSession(phone: string, how: 'password' | 'code') {
-    const cards = await this.findPatientCards(phone);
-    if (!cards.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
-    return this.issue('patient', phone, [...cards.values()][0].fio, this.linksOf(cards), how);
+    const family = await this.findFamily(phone);
+    if (!family.self.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
+    return this.issue('patient', phone, [...family.self.values()][0].fio, this.linksOf(family.self), how, this.kidIds(family.kids));
   }
 
   /**
@@ -456,7 +539,7 @@ export class Gateway {
     const code = randomDigits(6);
     await this.deps.store.putOtp({ phone, code_hash: await sha256Hex(`${phone}:${code}:${this.deps.secret}`), expires_at: this.now + CODE_TTL_MS, attempts: 0 });
     const delivered = await this.deps.sender.send(phone, `MyDoc: код для входа — ${code}. Действует 5 минут.`);
-    if (this.deps.demo) answer.demoCode = code;
+    if (this.deps.demo && !delivered) answer.demoCode = code;
     else if (!delivered) throw new HttpError(503, 'Не удалось отправить код в WhatsApp. Попробуйте позже.', 'delivery_failed');
     return answer;
   }
@@ -508,9 +591,9 @@ export class Gateway {
   /** A doctor who is also a patient switches roles without a second password. The reverse needs the doctor login. */
   async switchToPatient(s: Session) {
     if (s.role !== 'doctor') throw new HttpError(403, 'Чтобы войти как врач, используйте вход врача.', 'forbidden');
-    const cards = await this.findPatientCards(s.phone);
-    if (!cards.size) throw new HttpError(404, 'Карточка пациента с вашим номером не найдена.', 'no_card');
-    return this.issue('patient', s.phone, [...cards.values()][0].fio, this.linksOf(cards), 'switch');
+    const family = await this.findFamily(s.phone);
+    if (!family.self.size) throw new HttpError(404, 'Карточка пациента с вашим номером не найдена.', 'no_card');
+    return this.issue('patient', s.phone, [...family.self.values()][0].fio, this.linksOf(family.self), 'switch', this.kidIds(family.kids));
   }
 
   async me(s: Session) {
@@ -580,6 +663,7 @@ export class Gateway {
       id: v.id,
       clinicId: c.id,
       clinicName: c.name,
+      demo: c.api.mode === 'demo',
       branchName: d.branches.get(v.branch_id)?.name ?? `Филиал №${v.branch_id}`,
       date: tsToLocalDate(j ? j.timefrom : v.create_date),
       doctorName: d.staff.get(v.user_id) ?? `Врач №${v.user_id}`,
@@ -597,7 +681,22 @@ export class Gateway {
 
   async branches(clinicId: string) {
     const c = this.clinic(clinicId);
-    return (await c.api.branches()).map((b) => ({ id: b.id, name: b.name, shortName: b.short_name ?? null }));
+    return (await c.api.branches()).map((b) => {
+      const k = c.contacts?.[b.id];
+      return {
+        id: b.id,
+        name: b.name,
+        shortName: b.short_name ?? null,
+        /** A fictional demo branch: its address and phone are made up. */
+        demo: c.api.mode === 'demo',
+        address: k?.address ?? null,
+        phone: k?.phone ?? null,
+        whatsapp: k?.whatsapp ?? null,
+        hours: k?.hours ?? null,
+        lat: k?.lat ?? null,
+        lon: k?.lon ?? null,
+      };
+    });
   }
 
   /** Online-bookable services of a branch; with `doctorId`, only the ones this doctor provides. */
@@ -673,7 +772,12 @@ export class Gateway {
    * (MyDoc matches by IIN, so no duplicate is created). A repeated request with the same Idempotency-Key
    * returns the first result instead of booking twice.
    */
-  async book(s: Session, clinicId: string, b: { branchId: number; serviceId: number; doctorId: number; date: string; time: string }, idemKey: string | null) {
+  async book(
+    s: Session,
+    clinicId: string,
+    b: { branchId: number; serviceId: number; doctorId: number; date: string; time: string; patientId?: number },
+    idemKey: string | null,
+  ) {
     if (s.role !== 'patient') throw new HttpError(403, 'Запись доступна в режиме пациента.', 'forbidden');
     const key = idemKey ? `${s.phone}:${clinicId}:${idemKey}` : null;
     const seen = key ? this.idem.get(key) : undefined;
@@ -681,7 +785,9 @@ export class Gateway {
     if (!isDate(b.date) || !isTime(b.time)) throw new HttpError(400, 'Неверная дата или время.', 'validation');
 
     const c = this.clinic(clinicId);
-    let patientId = s.links[clinicId];
+    // A parent books a child: no confirmation needed for that, only for opening the child's records.
+    const child = b.patientId !== undefined && b.patientId !== s.links[clinicId] ? await this.childIn(s, clinicId, b.patientId) : null;
+    let patientId = child ? child.p.id : s.links[clinicId];
     let card: RawPatient | undefined;
     if (patientId === undefined) {
       const cards = await this.findPatientCards(s.phone);
@@ -713,11 +819,11 @@ export class Gateway {
           };
     const created = await c.api.createAppointment(body);
     await this.audit(s, 'appointment_booked', clinicId, created.patient_id, { appointmentId: created.id, doctorId: b.doctorId, date: b.date, time: b.time });
-    const links = { ...s.links, [clinicId]: created.patient_id };
+    const links = child ? s.links : { ...s.links, [clinicId]: created.patient_id };
     const [j] = await c.api.journal({ id: created.id });
     const d = await this.dict(c, [b.branchId]);
     const appointment = j
-      ? this.toAppointment(c, j, d)
+      ? this.toAppointment(c, j, d, child?.p)
       : {
           id: created.id,
           clinicId,
@@ -739,7 +845,11 @@ export class Gateway {
         };
     const result = {
       appointment,
-      session: s.links[clinicId] === undefined ? await this.issue('patient', s.phone, s.name, links) : null,
+      // A new card in this clinic, or a child booked from a token without the children list: a fresh session.
+      session:
+        (!child && s.links[clinicId] === undefined) || (child && s.kids === undefined)
+          ? await this.issue('patient', s.phone, s.name, links, undefined, s.kids ?? this.kidIds((await this.findFamily(s.phone, Object.keys(s.links))).kids))
+          : null,
     };
     this.remember(key, result);
     await this.dropWaits(s.phone, clinicId, b.doctorId, b.date);
@@ -756,17 +866,68 @@ export class Gateway {
       const d = await this.dict(c, journal.map((j) => j.branch_id));
       out.push(...journal.map((j) => this.toAppointment(c, j, d)));
     }
+    // The children's visits too, each marked with the child it is for.
+    for (const { c, p } of await this.childrenOf(s)) {
+      const journal = (await c.api.journal({ patient_id: p.id })).filter((j) => j.patient_id === p.id);
+      const d = await this.dict(c, journal.map((j) => j.branch_id));
+      out.push(...journal.map((j) => this.toAppointment(c, j, d, p)));
+    }
     const upcoming = (a: AppointmentDto) => !a.isPast && a.status !== 'cancelled';
-    return scope === 'upcoming'
-      ? out.filter(upcoming).sort((a, b) => (a.date + a.timeFrom).localeCompare(b.date + b.timeFrom))
-      : out.filter((a) => !upcoming(a)).sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom));
+    if (scope === 'upcoming') return out.filter(upcoming).sort((a, b) => (a.date + a.timeFrom).localeCompare(b.date + b.timeFrom));
+    const past = out.filter((a) => !upcoming(a)).sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom));
+    const oldest = addDays(todayLocal(this.now), -REVIEW_WINDOW_DAYS);
+    for (const clinicId of new Set(past.map((a) => a.clinicId))) {
+      const mine = past.filter((a) => a.clinicId === clinicId && a.status === 'arrived');
+      const rows = await this.deps.reviews.byAppointments(clinicId, mine.map((a) => a.id));
+      for (const a of mine) {
+        const r = rows.find((x) => x.appointment_id === a.id);
+        a.review = r ? { rating: r.rating, tags: r.tags, comment: r.comment } : null;
+        a.canReview = a.date >= oldest;
+      }
+    }
+    return past;
+  }
+
+  // ============ reviews ============
+
+  /** A patient rates a visit that took place in the last 30 days. Rating it again replaces the review. */
+  async reviewVisit(s: Session, clinicId: string, appointmentId: number, input: { rating: unknown; tags: unknown; comment: unknown }) {
+    const { c, j } = await this.ownAppointment(s, clinicId, appointmentId);
+    if (!(j.rec_status === 1 && j.status === 2 && j.timeto * 1000 < this.now)) {
+      throw new HttpError(409, 'Оценить можно только состоявшийся приём.', 'not_reviewable');
+    }
+    if (tsToLocalDate(j.timefrom) < addDays(todayLocal(this.now), -REVIEW_WINDOW_DAYS)) {
+      throw new HttpError(409, `Оценить приём можно в течение ${REVIEW_WINDOW_DAYS} дней.`, 'review_window');
+    }
+    const rating = Number(input.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'Оценка — от 1 до 5 звёзд.', 'validation');
+    const tags = Array.isArray(input.tags) ? [...new Set(input.tags.map((t) => String(t)))] : [];
+    if (tags.length > 5 || tags.some((t) => !REVIEW_TAGS.includes(t))) throw new HttpError(400, 'Неизвестная метка отзыва.', 'validation');
+    // Control characters out, length capped: the owner reads these comments as plain text.
+    const comment = String(input.comment ?? '').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
+    if (comment.length > 500) throw new HttpError(400, 'Комментарий — до 500 символов.', 'validation');
+    const d = await this.dict(c, [j.branch_id]);
+    await this.deps.reviews.put({
+      clinic_id: c.id,
+      appointment_id: j.id,
+      doctor_id: j.master_id,
+      doctor_name: d.staff.get(j.master_id) ?? `Врач №${j.master_id}`,
+      rating,
+      tags,
+      comment,
+      author_hash: await sha256Hex(`review:${s.phone}:${this.deps.secret}`),
+      created_at: new Date(this.now).toISOString(),
+    });
+    return { rating, tags, comment };
   }
 
   private async ownAppointment(s: Session, clinicId: string, id: number): Promise<{ c: ClinicRuntime; j: RawJournal }> {
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     const c = this.clinic(clinicId);
     const [j] = await c.api.journal({ id });
-    if (!j || s.links[clinicId] === undefined || j.patient_id !== s.links[clinicId]) throw new HttpError(404, 'Запись не найдена.', 'not_found');
+    const mine = !!j && s.links[clinicId] !== undefined && j.patient_id === s.links[clinicId];
+    const childs = !!j && !mine && (await this.childrenOf(s, true)).some((k) => k.c.id === clinicId && k.p.id === j.patient_id);
+    if (!j || !(mine || childs)) throw new HttpError(404, 'Запись не найдена.', 'not_found');
     return { c, j };
   }
 
@@ -1225,6 +1386,8 @@ export class Gateway {
       appointment_booked: 'Запись на приём',
       appointment_cancelled: 'Отмена записи',
       appointment_moved: 'Перенос записи',
+      guardian_confirmed: 'Подтверждён представитель ребёнка',
+      guardian_rejected: 'Отклонён представитель ребёнка',
     };
     const roles: Record<string, string> = { doctor: 'врач', manager: 'руководитель', patient: 'пациент в приложении' };
     return rows.map((r) => ({
@@ -1238,6 +1401,153 @@ export class Gateway {
       actor: r.actor_role === 'patient' ? `Пациент №${r.patient_id ?? '—'}` : shortFio(r.actor_name || 'Сотрудник'),
       actorRole: roles[r.actor_role] ?? r.actor_role,
     }));
+  }
+
+  // ============ children ============
+
+  /** The patient's children: their cards, and whether the clinic confirmed the parent as representative. */
+  async patientChildren(s: Session) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    const today = todayLocal(this.now);
+    const out = [];
+    for (const { c, p } of await this.childrenOf(s, true)) {
+      const g = await this.deps.guardians.get(c.id, p.id, s.phone);
+      out.push({ clinicId: c.id, clinicName: c.name, id: p.id, name: p.fio, age: ageOn(p.dob, today), access: g?.status ?? 'none' });
+    }
+    return out;
+  }
+
+  /** The parent asks the clinic to open the child's records; the owner confirms after the front desk checks documents. */
+  async requestChildAccess(s: Session, clinicId: string, childId: number) {
+    const { c, p } = await this.childIn(s, clinicId, childId);
+    const row = await this.deps.guardians.request({
+      clinic_id: c.id,
+      child_id: p.id,
+      child_name: p.fio,
+      child_age: ageOn(p.dob, todayLocal(this.now)),
+      parent_phone: s.phone,
+      parent_name: s.name,
+      status: 'pending',
+      requested_at: new Date(this.now).toISOString(),
+      decided_at: null,
+      decided_by: null,
+    });
+    return { access: row.status };
+  }
+
+  /** A child's conclusions, only for a confirmed representative. */
+  async childVisits(s: Session, clinicId: string, childId: number) {
+    const { c, p } = await this.childIn(s, clinicId, childId);
+    const g = await this.deps.guardians.get(c.id, p.id, s.phone);
+    if (g?.status !== 'confirmed') {
+      throw new HttpError(403, 'Медкарта ребёнка откроется, когда клиника подтвердит, что вы законный представитель.', g?.status === 'pending' ? 'guardian_pending' : 'guardian_required');
+    }
+    const visits = (await c.api.patientSeeing({ patient_id: p.id })).filter((v) => v.patient_id === p.id);
+    const journal = await c.api.journal({ patient_id: p.id });
+    const d = await this.dict(c, [...visits.map((v) => v.branch_id), ...journal.map((j) => j.branch_id)]);
+    await this.audit(s, 'card_opened', c.id, p.id, { by: 'guardian' });
+    return visits.map((v) => this.toVisit(c, v, d, journal)).sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  // ============ representatives (clinic owner) ============
+
+  private guardianDto(r: GuardianRow) {
+    return {
+      id: r.id,
+      childName: r.child_name,
+      childAge: r.child_age,
+      parentName: r.parent_name,
+      parentPhone: maskPhone(r.parent_phone),
+      status: r.status,
+      requestedAt: r.requested_at,
+      decidedAt: r.decided_at,
+      decidedBy: r.decided_by,
+    };
+  }
+
+  /** Requests to open children's records: pending first, then the decisions of the last 30 days. */
+  async clinicGuardians(s: Session, clinicId: string) {
+    const c = this.managerIn(s, clinicId);
+    const since = new Date(this.now - 30 * 86400_000).toISOString();
+    const rows = (await this.deps.guardians.byClinic(c.id, 200)).filter((r) => r.status === 'pending' || (r.decided_at ?? '') >= since);
+    return rows.sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending') || b.requested_at.localeCompare(a.requested_at)).map((r) => this.guardianDto(r));
+  }
+
+  async decideGuardian(s: Session, clinicId: string, id: number, decision: unknown) {
+    const c = this.managerIn(s, clinicId);
+    if (decision !== 'confirm' && decision !== 'reject') throw new HttpError(400, 'Решение: confirm или reject.', 'validation');
+    const status = decision === 'confirm' ? 'confirmed' : 'rejected';
+    const row = await this.deps.guardians.decide(c.id, id, status, s.name, new Date(this.now).toISOString());
+    if (!row) throw new HttpError(404, 'Заявка не найдена.', 'not_found');
+    await this.audit(s, status === 'confirmed' ? 'guardian_confirmed' : 'guardian_rejected', c.id, row.child_id, {});
+    return this.guardianDto(row);
+  }
+
+  // ============ clinic news ============
+
+  /** Posts of these clinics plus the fictional ones of demo clinics, newest first. */
+  private async newsOf(clinicIds: string[], limit: number) {
+    const known = clinicIds.filter((id) => this.deps.clinics.some((c) => c.id === id));
+    const stored = await this.deps.news.byClinics(known, limit);
+    const demo = demoNewsRows(known.filter((id) => this.clinic(id).api.mode === 'demo'), this.now);
+    const all = [
+      ...stored.map((r) => ({ key: `n${r.id}`, fictional: false, ...r })),
+      ...demo.map((r) => ({ key: r.demoId, fictional: true, ...r })),
+    ].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return all.slice(0, limit).map((r) => ({
+      id: r.key,
+      clinicId: r.clinic_id,
+      clinicName: this.clinic(r.clinic_id).name,
+      title: r.title,
+      body: r.body,
+      date: r.created_at,
+      /** A fictional post of a demo clinic: it cannot be deleted. */
+      demo: r.fictional,
+    }));
+  }
+
+  /** News of the clinics where the patient has a card. */
+  async patientNews(s: Session) {
+    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    return this.newsOf(Object.keys(s.links), 20);
+  }
+
+  async clinicNews(s: Session, clinicId: string) {
+    return this.newsOf([this.managerIn(s, clinicId).id], 50);
+  }
+
+  /** The owner posts a note for the clinic's patients: plain text, no patient data. */
+  async publishNews(s: Session, clinicId: string, input: { title: unknown; body: unknown }) {
+    const c = this.managerIn(s, clinicId);
+    const clean = (v: unknown) => String(v ?? '').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
+    const title = clean(input.title);
+    const body = clean(input.body);
+    if (title.length < 3 || title.length > 120) throw new HttpError(400, 'Заголовок — от 3 до 120 символов.', 'validation');
+    if (body.length > 1000) throw new HttpError(400, 'Текст — до 1000 символов.', 'validation');
+    const row = await this.deps.news.add({ clinic_id: c.id, title, body, author_name: s.name, created_at: new Date(this.now).toISOString() });
+    return { id: `n${row.id}`, clinicId: c.id, clinicName: c.name, title, body, date: row.created_at, demo: false };
+  }
+
+  async deleteNews(s: Session, clinicId: string, newsId: string) {
+    const c = this.managerIn(s, clinicId);
+    const m = /^n(\d+)$/.exec(newsId);
+    if (!m || !(await this.deps.news.remove(c.id, Number(m[1])))) throw new HttpError(404, 'Новость не найдена.', 'not_found');
+    return { ok: true };
+  }
+
+  /** Reviews of the last `days` days: average, stars, tags, doctors and the latest comments, without authors. */
+  async clinicReviews(s: Session, clinicId: string, days = 30) {
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new HttpError(400, 'Период — от 1 до 365 дней.', 'validation');
+    const c = this.managerIn(s, clinicId);
+    const from = new Date(this.now - days * 86400_000).toISOString();
+    const to = new Date(this.now + 60_000).toISOString();
+    const rows: ReviewRow[] = await this.deps.reviews.byClinic(c.id, from, to, 1000);
+    if (c.api.mode === 'demo') {
+      const doctors = new Map<number, string>();
+      for (const b of await c.api.branches()) for (const u of await c.api.users({ branch_id: b.id })) doctors.set(u.id, u.fullname);
+      rows.push(...demoReviewRows(c.id, [...doctors], this.now, days));
+    }
+    return summarize(rows, days);
   }
 
   /** Seven days up to `to`: visits, no-shows, cancellations, revenue, top services and doctors, tips. */

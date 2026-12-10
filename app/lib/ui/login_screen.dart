@@ -6,6 +6,7 @@ import '../state/app_state.dart';
 import 'format.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// One sign-in for patients, doctors and clinic owners. Nobody picks a role: the gateway finds the account
 /// by the phone (or a staff e-mail) and the password, or by a one-time code sent to WhatsApp.
@@ -33,13 +34,13 @@ class _LoginScreenState extends State<LoginScreen> {
   /// The gateway accepts +7…, 8… or 10 digits, so only the length is checked here.
   String? get _loginProblem {
     final v = _loginValue;
-    if (v.isEmpty) return _email ? 'Введите почту.' : 'Введите номер телефона.';
+    if (v.isEmpty) return _email ? tr('Введите почту.') : tr('Введите номер телефона.');
     if (_email || v.contains('@')) {
-      return RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v) ? null : 'Проверьте адрес почты.';
+      return RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v) ? null : tr('Проверьте адрес почты.');
     }
     final d = v.replaceAll(RegExp(r'\D'), '');
     final ok = d.length == 10 || (d.length == 11 && (d.startsWith('7') || d.startsWith('8')));
-    return ok ? null : 'Номер: 10 цифр после +7.';
+    return ok ? null : tr('Номер: 10 цифр после +7.');
   }
 
   @override
@@ -79,23 +80,23 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() => _codeSent = true);
         if (demoCode != null) {
           _code.text = demoCode;
-          showMessage(context, 'Демо-режим: код $demoCode подставлен. В рабочем режиме он приходит в WhatsApp.');
+          showMessage(context, tr('Демо-режим: код {0} подставлен. В рабочем режиме он приходит в WhatsApp.', [demoCode]));
         } else {
-          showMessage(context, 'Если номер есть в клинике, код придёт в WhatsApp.');
+          showMessage(context, tr('Если номер есть в клинике, код придёт в WhatsApp.'));
         }
       });
       return;
     }
     if (_byCode) {
       if (_code.text.trim().length < 6) {
-        setState(() => _error = 'Введите код из WhatsApp.');
+        setState(() => _error = tr('Введите код из WhatsApp.'));
         return;
       }
       await _run(() => app.verifyCode(_loginValue, _code.text.trim()));
       return;
     }
     if (_password.text.isEmpty) {
-      setState(() => _error = 'Введите пароль.');
+      setState(() => _error = tr('Введите пароль.'));
       return;
     }
     await _run(() => app.login(_loginValue, _password.text));
@@ -144,10 +145,10 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 const Align(alignment: Alignment.centerLeft, child: BrandMark(size: 52)),
                 const SizedBox(height: 18),
-                Text('Вход', style: T.title.copyWith(fontSize: 30)),
+                Text(tr('Вход'), style: T.title.copyWith(fontSize: 30)),
                 const SizedBox(height: 6),
                 Text(
-                  'Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте.',
+                  tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте.'),
                   style: T.caption.copyWith(fontSize: 14.5, height: 1.4),
                 ),
                 const SizedBox(height: 24),
@@ -162,14 +163,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   autofillHints: [_email ? AutofillHints.email : AutofillHints.telephoneNumber],
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   decoration: InputDecoration(
-                    labelText: _email ? 'Почта' : 'Номер телефона',
+                    labelText: _email ? tr('Почта') : tr('Номер телефона'),
                     hintText: _email ? 'name@clinic.kz' : '+7 700 000 00 01',
                     suffixIcon: Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: TextButton(
                         onPressed: _toggleEmail,
-                        style: TextButton.styleFrom(foregroundColor: Brand.turquoiseInk, padding: const EdgeInsets.symmetric(horizontal: 10)),
-                        child: Text(_email ? 'Телефон' : 'Почта'),
+                        style: TextButton.styleFrom(foregroundColor: Brand.primaryInk, padding: const EdgeInsets.symmetric(horizontal: 10)),
+                        child: Text(_email ? tr('Телефон') : tr('Почта')),
                       ),
                     ),
                   ),
@@ -180,9 +181,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 12),
                 SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Пароль')),
-                    ButtonSegment(value: true, label: Text('Код в WhatsApp')),
+                  segments: [
+                    ButtonSegment(value: false, label: Text(tr('Пароль'))),
+                    ButtonSegment(value: true, label: Text(tr('Код в WhatsApp'))),
                   ],
                   selected: {_byCode},
                   showSelectedIcon: false,
@@ -197,11 +198,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           maxLength: 6,
                           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                           style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: 6),
-                          decoration: const InputDecoration(labelText: 'Код из WhatsApp', counterText: ''),
+                          decoration: InputDecoration(labelText: tr('Код из WhatsApp'), counterText: ''),
                           onSubmitted: (_) => _submit(),
                         )
-                      : const InfoBanner(
-                          text: 'Пришлём одноразовый код в WhatsApp на номер, который знает клиника. Он действует 5 минут.',
+                      : InfoBanner(
+                          text: tr('Пришлём одноразовый код в WhatsApp на номер, который знает клиника. Он действует 5 минут.'),
                           icon: Icons.chat_bubble_outline_rounded,
                         ))
                 else
@@ -211,7 +212,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     autofillHints: const [AutofillHints.password],
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     decoration: InputDecoration(
-                      labelText: 'Пароль',
+                      labelText: tr('Пароль'),
                       suffixIcon: IconButton(
                         icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: Brand.slate),
                         onPressed: () => setState(() => _showPassword = !_showPassword),
@@ -228,11 +229,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: _busy ? null : _submit,
                   child: _busy
                       ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white))
-                      : Text(_byCode && !_codeSent ? 'Получить код' : 'Войти'),
+                      : Text(_byCode && !_codeSent ? tr('Получить код') : tr('Войти')),
                 ),
                 if (!_byCode) ...[
                   const SizedBox(height: 6),
-                  TextButton(onPressed: _busy ? null : () => _setByCode(true), child: const Text('Нет пароля или забыли? Войти по коду')),
+                  TextButton(onPressed: _busy ? null : () => _setByCode(true), child: Text(tr('Нет пароля или забыли? Войти по коду'))),
                 ],
                 if (demo.isNotEmpty) ...[
                   const SizedBox(height: 14),
@@ -253,7 +254,7 @@ class _DemoAccounts extends StatelessWidget {
   final List<DemoAccount> accounts;
   final void Function(DemoAccount) onPick;
 
-  static String _role(String r) => switch (r) { 'doctor' => 'Врач', 'manager' => 'Руководитель', _ => 'Пациент' };
+  static String _role(String r) => switch (r) { 'doctor' => tr('Врач'), 'manager' => tr('Руководитель'), _ => tr('Пациент') };
 
   @override
   Widget build(BuildContext context) {
@@ -263,10 +264,10 @@ class _DemoAccounts extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(children: [
+          Row(children: [
             DemoBadge(),
             SizedBox(width: 8),
-            Expanded(child: Text('Тестовые входы, данные вымышленные', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5))),
+            Expanded(child: Text(tr('Тестовые входы, данные вымышленные'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5))),
           ]),
           const SizedBox(height: 6),
           for (final a in accounts)
@@ -274,8 +275,8 @@ class _DemoAccounts extends StatelessWidget {
               dense: true,
               contentPadding: EdgeInsets.zero,
               title: Text('${_role(a.role)}: ${a.label}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              subtitle: Text('${a.email != null ? '${a.email} или ' : ''}${prettyPhone(a.phone)}, пароль ${a.password}'),
-              trailing: Icon(Icons.arrow_outward_rounded, size: 18, color: Brand.turquoiseInk),
+              subtitle: Text(tr('{0}{1}, пароль {2}', [a.email != null ? tr('{0} или ', [a.email]) : '', prettyPhone(a.phone), a.password])),
+              trailing: Icon(Icons.arrow_outward_rounded, size: 18, color: Brand.primaryInk),
               onTap: () => onPick(a),
             ),
         ],

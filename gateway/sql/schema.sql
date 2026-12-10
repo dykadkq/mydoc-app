@@ -73,12 +73,58 @@ create table if not exists public.audit_log (
 comment on table public.audit_log is 'Audit log: sign-ins, opened patient cards, saved protocols, bookings, moves and cancellations. Rows are never changed.';
 create index if not exists audit_log_clinic_at on public.audit_log (clinic_id, at desc);
 
+create table if not exists public.reviews (
+  clinic_id      text        not null,
+  appointment_id integer     not null,
+  doctor_id      integer     not null,
+  doctor_name    text        not null default '',
+  rating         smallint    not null check (rating between 1 and 5),
+  tags           text[]      not null default '{}' check (cardinality(tags) <= 5),
+  comment        text        not null default '' check (char_length(comment) <= 500),
+  author_hash    text        not null,
+  created_at     timestamptz not null default now(),
+  primary key (clinic_id, appointment_id)
+);
+comment on table public.reviews is 'Patients'' ratings of visits that took place. No names or phones: the author is a salted hash. One per visit; rating again replaces it.';
+create index if not exists reviews_clinic_time on public.reviews (clinic_id, created_at desc);
+
+create table if not exists public.clinic_news (
+  id          bigint      generated always as identity primary key,
+  clinic_id   text        not null,
+  title       text        not null check (char_length(title) between 3 and 120),
+  body        text        not null default '' check (char_length(body) <= 1000),
+  author_name text        not null default '',
+  created_at  timestamptz not null default now()
+);
+comment on table public.clinic_news is 'Short notes of a clinic owner for the clinic''s patients (hours, new doctors, offers). No patient data.';
+create index if not exists clinic_news_clinic_time on public.clinic_news (clinic_id, created_at desc);
+
+create table if not exists public.guardians (
+  id           bigint      generated always as identity primary key,
+  clinic_id    text        not null,
+  child_id     integer     not null,
+  child_name   text        not null,
+  child_age    integer,
+  parent_phone text        not null check (parent_phone ~ '^7[0-9]{10}$'),
+  parent_name  text        not null default '',
+  status       text        not null default 'pending' check (status in ('pending', 'confirmed', 'rejected')),
+  requested_at timestamptz not null default now(),
+  decided_at   timestamptz,
+  decided_by   text,
+  unique (clinic_id, child_id, parent_phone)
+);
+comment on table public.guardians is 'Parents asking to see a child''s records; the clinic owner confirms after the front desk checks the documents.';
+create index if not exists guardians_clinic_time on public.guardians (clinic_id, requested_at desc);
+
 alter table public.app_accounts enable row level security;
 alter table public.app_otp      enable row level security;
 alter table public.demo_state   enable row level security;
 alter table public.waitlist     enable row level security;
 alter table public.rate_limits  enable row level security;
 alter table public.audit_log    enable row level security;
+alter table public.reviews      enable row level security;
+alter table public.clinic_news  enable row level security;
+alter table public.guardians    enable row level security;
 
 revoke all on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist from anon, authenticated, public;
 grant select, insert, update, delete on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist to service_role;
@@ -88,3 +134,12 @@ grant select, insert, update, delete on table public.rate_limits to service_role
 -- The gateway may only add to the audit log and read it.
 revoke all on table public.audit_log from service_role;
 grant select, insert on table public.audit_log to service_role;
+
+revoke all on table public.reviews from anon, authenticated, public;
+grant select, insert, update on table public.reviews to service_role;
+
+revoke all on table public.clinic_news from anon, authenticated, public;
+grant select, insert, delete on table public.clinic_news to service_role;
+
+revoke all on table public.guardians from anon, authenticated, public;
+grant select, insert, update on table public.guardians to service_role;

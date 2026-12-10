@@ -7,6 +7,7 @@ import '../../state/app_state.dart';
 import '../format.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// Fills a protocol from a template and saves it to MyDoc through the gateway.
 class ProtocolScreen extends StatefulWidget {
@@ -60,7 +61,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
 
   Future<void> _save(ProtocolTemplate t) async {
     if (!_form.currentState!.validate()) {
-      showMessage(context, 'Заполните отмеченные поля', error: true);
+      showMessage(context, tr('Заполните отмеченные поля'), error: true);
       return;
     }
     final values = <String, Object?>{};
@@ -88,15 +89,15 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
         context: context,
         builder: (c) => AlertDialog(
           icon: TintIcon(Icons.check_rounded, tint: Brand.emeraldTint, color: Brand.emerald, size: 64),
-          title: const Text('Протокол сохранён', textAlign: TextAlign.center),
+          title: Text(tr('Протокол сохранён'), textAlign: TextAlign.center),
           content: Text(
             r['savedTo'] == 'mydoc'
-                ? 'Протокол записан в МИС MyDoc: он уже виден в десктопной версии и в кабинете пациента.'
-                : 'Протокол записан в демо-клинику и уже виден в кабинете пациента. С подключённым API MyDoc он уйдёт в МИС.',
+                ? tr('Протокол записан в МИС MyDoc: он уже виден в десктопной версии и в кабинете пациента.')
+                : tr('Протокол записан в демо-клинику и уже виден в кабинете пациента. С подключённым API MyDoc он уйдёт в МИС.'),
             textAlign: TextAlign.center,
           ),
           actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          actions: [FilledButton(onPressed: () => Navigator.pop(c), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)), child: const Text('Готово'))],
+          actions: [FilledButton(onPressed: () => Navigator.pop(c), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)), child: Text(tr('Готово')))],
         ),
       );
       if (mounted) Navigator.pop(context, true);
@@ -106,9 +107,9 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
         await showDialog<void>(
           context: context,
           builder: (c) => AlertDialog(
-            title: const Text('MyDoc пока не принимает протоколы'),
-            content: Text('${errorText(e)}\n\nЧерновик остался на экране, ничего не потеряно.'),
-            actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Понятно'))],
+            title: Text(tr('MyDoc пока не принимает протоколы')),
+            content: Text(tr('{0}\n\nЧерновик остался на экране, ничего не потеряно.', [errorText(e)])),
+            actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Понятно')))],
           ),
         );
       } else {
@@ -125,7 +126,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Протокол приёма'),
+          Text(tr('Протокол приёма')),
           Text('${shortFio(widget.patientName)}, ${a.timeFrom}', style: T.caption),
         ]),
       ),
@@ -133,7 +134,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
         future: _templates,
         builder: (context, snap) {
           if (snap.hasError) return ErrorView(error: snap.error!);
-          if (!snap.hasData) return const LoadingView(text: 'Загружаем шаблоны…');
+          if (!snap.hasData) return LoadingView(text: tr('Загружаем шаблоны…'));
           final templates = snap.data!;
           _templateId ??= _guessTemplate(templates);
           final t = templates.firstWhere((x) => x.id == _templateId);
@@ -144,7 +145,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
                   children: [
-                    Text('Шаблон', style: T.small),
+                    Text(tr('Шаблон'), style: T.small),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 8, children: [
                       for (final x in templates)
@@ -159,14 +160,14 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
                       Panel(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(g.name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: Brand.turquoiseInk)),
+                          Text(g.name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: Brand.primaryInk)),
                           const SizedBox(height: 12),
                           for (final f in g.fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
                         ]),
                       ),
                     ],
                     const SizedBox(height: 12),
-                    Text('Поля со звёздочкой обязательны.', textAlign: TextAlign.center, style: T.small),
+                    Text(tr('Поля со звёздочкой обязательны.'), textAlign: TextAlign.center, style: T.small),
                   ],
                 ),
               ),
@@ -183,7 +184,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
                     icon: _busy
                         ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
                         : const Icon(Icons.cloud_upload_outlined),
-                    label: const Text('Сохранить в MyDoc'),
+                    label: Text(tr('Сохранить в MyDoc')),
                   ),
                 ),
               ),
@@ -196,12 +197,12 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
 
   Widget _field(TemplateField f) {
     final label = f.required ? '${f.label} *' : f.label;
-    String? requiredText(String? v) => f.required && (v == null || v.trim().isEmpty) ? 'Обязательное поле' : null;
+    String? requiredText(String? v) => f.required && (v == null || v.trim().isEmpty) ? tr('Обязательное поле') : null;
     switch (f.type) {
       case 'select':
         return FormField<String>(
           initialValue: _values[f.id] as String?,
-          validator: (v) => f.required && v == null ? 'Выберите вариант' : null,
+          validator: (v) => f.required && v == null ? tr('Выберите вариант') : null,
           builder: (state) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: TextStyle(fontSize: 13.5, color: Brand.slate, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
@@ -234,20 +235,20 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
             controller: _ctrl(f.id),
             keyboardType: TextInputType.datetime,
             inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]')), LengthLimitingTextInputFormatter(10)],
-            decoration: InputDecoration(labelText: label, hintText: 'ДД.ММ.ГГГГ', suffixIcon: Icon(Icons.event_outlined, color: Brand.slate)),
+            decoration: InputDecoration(labelText: label, hintText: tr('ДД.ММ.ГГГГ'), suffixIcon: Icon(Icons.event_outlined, color: Brand.slate)),
             validator: (v) {
               final r = requiredText(v);
               if (r != null) return r;
-              if (v != null && v.trim().isNotEmpty && _isoDate(v) == null) return 'Дата в формате ДД.ММ.ГГГГ';
+              if (v != null && v.trim().isNotEmpty && _isoDate(v) == null) return tr('Дата в формате ДД.ММ.ГГГГ');
               return null;
             },
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final (text, days) in [('через неделю', 7), ('через 2 недели', 14), ('через месяц', 30)])
+            for (final (text, days) in [(tr('через неделю'), 7), (tr('через 2 недели'), 14), (tr('через месяц'), 30)])
               ActionChip(
-                label: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.turquoiseInk)),
-                backgroundColor: Brand.turquoiseTint,
+                label: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.primaryInk)),
+                backgroundColor: Brand.primaryTint,
                 onPressed: () {
                   final d = DateTime.now().add(Duration(days: days));
                   _ctrl(f.id).text = '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
@@ -264,7 +265,7 @@ class _ProtocolScreenState extends State<ProtocolScreen> {
           validator: (v) {
             final r = requiredText(v);
             if (r != null) return r;
-            if (v != null && v.trim().isNotEmpty && double.tryParse(v.replaceAll(',', '.')) == null) return 'Введите число';
+            if (v != null && v.trim().isNotEmpty && double.tryParse(v.replaceAll(',', '.')) == null) return tr('Введите число');
             return null;
           },
         );

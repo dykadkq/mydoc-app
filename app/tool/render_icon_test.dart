@@ -30,7 +30,7 @@ void main() {
     tester.view.physicalSize = const Size(1024, 1024);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _render(tester, Container(color: Brand.turquoise, alignment: Alignment.center, child: const BrandMark(size: 1024)), 'tool/icon/app_icon.png');
+    await _render(tester, Container(color: Brand.primary, alignment: Alignment.center, child: const BrandMark(size: 1024)), 'tool/icon/app_icon.png');
     await _render(tester, const BrandMark(size: 1024), 'tool/icon/app_icon_round.png');
   });
 }

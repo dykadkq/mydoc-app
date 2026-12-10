@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
+import 'package:mydoc_app/l10n/l10n.dart';
 
 /// Error the user can read: the gateway already sends messages in Russian.
 class ApiException implements Exception {
@@ -52,23 +53,38 @@ class Api {
         if (e.value != null && e.value!.isNotEmpty) e.key: e.value!,
     };
     final uri = Uri.parse('$baseUrl$path').replace(queryParameters: q.isEmpty ? null : q);
-    final req = http.Request(method, uri);
-    req.headers['Accept'] = 'application/json';
-    if (token != null) req.headers['Authorization'] = 'Bearer $token';
-    if (headers != null) req.headers.addAll(headers);
-    if (body != null) {
-      req.headers['Content-Type'] = 'application/json; charset=utf-8';
-      req.body = jsonEncode(body);
+    http.Request build() {
+      final req = http.Request(method, uri);
+      req.headers['Accept'] = 'application/json';
+      if (token != null) req.headers['Authorization'] = 'Bearer $token';
+      if (headers != null) req.headers.addAll(headers);
+      if (body != null) {
+        req.headers['Content-Type'] = 'application/json; charset=utf-8';
+        req.body = jsonEncode(body);
+      }
+      return req;
     }
+
+    // MyDoc allows one request per 2 seconds, so a cold screen may take a while.
+    Future<http.Response> attempt() async => http.Response.fromStream(await _client.send(build()).timeout(const Duration(seconds: 60)));
 
     http.Response res;
     try {
-      // MyDoc allows one request per 2 seconds, so a cold screen may take a while.
-      res = await http.Response.fromStream(await _client.send(req).timeout(const Duration(seconds: 60)));
+      try {
+        res = await attempt();
+      } on TimeoutException {
+        rethrow;
+      } catch (_) {
+        // A kept-alive connection the server closed a moment ago fails before the request leaves the phone;
+        // mobile networks drop a request now and then too. Reads are safe to send once more.
+        if (method != 'GET') rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        res = await attempt();
+      }
     } on TimeoutException {
-      throw ApiException(0, 'timeout', 'Сервер долго не отвечает. Проверьте интернет и попробуйте ещё раз.');
+      throw ApiException(0, 'timeout', tr('Сервер долго не отвечает. Проверьте интернет и попробуйте ещё раз.'));
     } catch (_) {
-      throw ApiException(0, 'network', 'Нет связи с сервером. Проверьте интернет.');
+      throw ApiException(0, 'network', tr('Нет связи с сервером. Проверьте интернет.'));
     }
 
     final text = utf8.decode(res.bodyBytes);
@@ -83,7 +99,7 @@ class Api {
       final e = ApiException(
         res.statusCode,
         err is Map ? '${err['code']}' : 'http_${res.statusCode}',
-        err is Map ? '${err['message']}' : 'Ошибка сервера (${res.statusCode}).',
+        err is Map ? '${err['message']}' : tr('Ошибка сервера ({0}).', [res.statusCode]),
       );
       if (res.statusCode == 401 && token != null && (e.code == 'session_expired' || e.code == 'unauthorized')) {
         onSessionExpired?.call();

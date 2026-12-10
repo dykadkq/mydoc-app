@@ -48,7 +48,7 @@ function rng(text: string): () => number {
   };
 }
 
-export const SNAPSHOT_VERSION = 2;
+export const SNAPSHOT_VERSION = 3;
 
 /** Everything that changes while a demo clinic runs. The seed itself is code, so it is not stored. */
 export type DemoSnapshot = {

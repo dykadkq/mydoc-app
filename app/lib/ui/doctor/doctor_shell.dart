@@ -7,6 +7,7 @@ import '../profile_tab.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'patient_card_screen.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
 class DoctorShell extends StatelessWidget {
   const DoctorShell({super.key});
@@ -17,9 +18,9 @@ class DoctorShell extends StatelessWidget {
     return Scaffold(
       body: Loadable<List<DoctorClinic>>(
         load: () async => ((await api.get('/doctor/clinics')) as List).map((e) => DoctorClinic.fromJson(Json.from(e as Map))).toList(),
-        loadingText: 'Проверяем доступ к клиникам…',
+        loadingText: tr('Проверяем доступ к клиникам…'),
         builder: (context, clinics, _) => clinics.isEmpty
-            ? const EmptyState(icon: Icons.lock_outline_rounded, title: 'Нет доступа ни к одной клинике')
+            ? EmptyState(icon: Icons.lock_outline_rounded, title: tr('Нет доступа ни к одной клинике'))
             : ScheduleScreen(clinics: clinics),
       ),
     );
@@ -58,15 +59,15 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           children: [
-            Text('Клиника и филиал', style: T.title.copyWith(fontSize: 20)),
+            Text(tr('Клиника и филиал'), style: T.title.copyWith(fontSize: 20)),
             const SizedBox(height: 8),
             for (final cl in widget.clinics) ...[
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const TintIcon(Icons.local_hospital_outlined, size: 40, round: false),
                 title: Text(cl.name),
-                subtitle: const Text('Все филиалы'),
-                trailing: cl.id == _clinic.id && _branch == null ? const Icon(Icons.check_circle_rounded, color: Brand.turquoise) : null,
+                subtitle: Text(tr('Все филиалы')),
+                trailing: cl.id == _clinic.id && _branch == null ? const Icon(Icons.check_circle_rounded, color: Brand.primary) : null,
                 onTap: () => Navigator.pop(c, (cl, null)),
               ),
               if (cl.branches.length > 1)
@@ -74,7 +75,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   ListTile(
                     contentPadding: const EdgeInsets.only(left: 56),
                     title: Text(b.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: cl.id == _clinic.id && _branch?.id == b.id ? const Icon(Icons.check_circle_rounded, color: Brand.turquoise) : null,
+                    trailing: cl.id == _clinic.id && _branch?.id == b.id ? const Icon(Icons.check_circle_rounded, color: Brand.primary) : null,
                     onTap: () => Navigator.pop(c, (cl, b)),
                   ),
             ],
@@ -110,12 +111,12 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(shortFio(name), style: T.caption.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
-                Text('Расписание', style: T.display.copyWith(fontSize: 30)),
+                Text(tr('Расписание'), style: T.display.copyWith(fontSize: 30)),
               ]),
             ),
             RoundIconButton(
               icon: Icons.person_outline_rounded,
-              tooltip: 'Профиль',
+              tooltip: tr('Профиль'),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileTab(asPage: true))),
             ),
           ]),
@@ -128,7 +129,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(18)),
               child: Row(children: [
-                Icon(Icons.local_hospital_outlined, color: Brand.turquoiseInk),
+                Icon(Icons.local_hospital_outlined, color: Brand.primaryInk),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(_branch == null ? _clinic.name : '${_clinic.name}, ${_branch!.name}',
@@ -146,7 +147,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           child: Loadable<Schedule>(
             key: ValueKey('${_clinic.id}-${_branch?.id}-$_date-$_tick'),
             load: _load,
-            loadingText: 'Загружаем расписание…',
+            loadingText: tr('Загружаем расписание…'),
             builder: (context, s, reload) {
               final active = s.appointments.where((a) => !a.isCancelled).toList();
               return RefreshIndicator(
@@ -155,26 +156,26 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
                   children: [
                     Row(children: [
-                      Expanded(child: _Stat(value: '${active.length}', label: plural(active.length, 'пациент', 'пациента', 'пациентов').split(' ').last, index: 0)),
+                      Expanded(child: _Stat(value: '${active.length}', label: plural(active.length, tr('пациент'), tr('пациента'), tr('пациентов')).split(' ').last, index: 0)),
                       const SizedBox(width: 10),
                       Expanded(
                         child: _Stat(
-                          value: s.workHours.isEmpty ? 'выходной' : s.workHours.first.replaceAllMapped(RegExp(r'(^|–)0'), (m) => m[1]!),
-                          label: 'часы приёма',
+                          value: s.workHours.isEmpty ? tr('выходной') : s.workHours.first.replaceAllMapped(RegExp(r'(^|–)0'), (m) => m[1]!),
+                          label: tr('часы приёма'),
                           index: 1,
                           small: true,
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: _Stat(value: '${active.where((a) => a.status == 'confirmed' || a.status == 'prepaid').length}', label: 'подтвердили', index: 2),
+                        child: _Stat(value: '${active.where((a) => a.status == 'confirmed' || a.status == 'prepaid').length}', label: tr('подтвердили'), index: 2),
                       ),
                     ]),
                     const SizedBox(height: 18),
                     Text('${relativeDay(_date)}, ${longDate(_date)}', style: T.heading),
                     const SizedBox(height: 12),
                     if (s.appointments.isEmpty)
-                      const EmptyState(icon: Icons.free_breakfast_outlined, title: 'Записей нет', subtitle: 'Новые записи появятся здесь сами.')
+                      EmptyState(icon: Icons.free_breakfast_outlined, title: tr('Записей нет'), subtitle: tr('Новые записи появятся здесь сами.'))
                     else
                       for (final a in s.appointments) _ScheduleRow(a: a, onTap: a.patient == null ? null : () => _openPatient(a)),
                   ],
@@ -199,7 +200,7 @@ class _Stat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (tint, ink) = switch (index) {
-      0 => (Brand.turquoiseTint, Brand.turquoiseInk),
+      0 => (Brand.primaryTint, Brand.primaryInk),
       1 => (Brand.surface, Brand.graphite),
       _ => (Brand.emeraldTint, Brand.emeraldInk),
     };
@@ -248,7 +249,7 @@ class _ScheduleRow extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(color: Brand.coral, borderRadius: BorderRadius.circular(8)),
-                    child: const Text('сейчас', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+                    child: Text(tr('сейчас'), style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
                   ),
                 ],
               ]),
@@ -263,10 +264,10 @@ class _ScheduleRow extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(p == null ? 'Пациент' : shortFio(p.fio), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                    Text(p == null ? tr('Пациент') : shortFio(p.fio), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                     const SizedBox(height: 2),
                     Text(
-                      [if (p?.age != null) plural(p!.age!, 'год', 'года', 'лет'), a.serviceNames].join(', '),
+                      [if (p?.age != null) plural(p!.age!, tr('год'), tr('года'), tr('лет')), a.serviceNames].join(', '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: T.caption,

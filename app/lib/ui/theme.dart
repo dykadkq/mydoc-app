@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:mydoc_app/l10n/l10n.dart';
 
-/// Design tokens: light grey and white surfaces, turquoise primary,
-/// soft coral and emerald accents, dark graphite text, Manrope.
-/// Colors of the app. Surfaces, text and tints follow the light or dark theme; the brand turquoise,
+/// Design tokens: lavender-grey and white surfaces, a soft violet primary,
+/// coral and emerald accents, dark violet-graphite text, Manrope.
+/// Colors of the app. Surfaces, text and tints follow the light or dark theme; the brand violet,
 /// coral and emerald stay the same in both.
 class Brand {
   static bool _dark = false;
@@ -14,29 +15,35 @@ class Brand {
   static Color _pick(int light, int dark) => Color(_dark ? dark : light);
 
   // Surfaces
-  static Color get bg => _pick(0xFFF4F6F8, 0xFF0F1517);
-  static Color get surface => _pick(0xFFFFFFFF, 0xFF182125);
-  static Color get surfaceAlt => _pick(0xFFEDF1F4, 0xFF222D32);
-  static Color get line => _pick(0xFFE4E9ED, 0xFF2C383E);
+  static Color get bg => _pick(0xFFF4F4F9, 0xFF110F1A);
+  static Color get surface => _pick(0xFFFFFFFF, 0xFF1A1826);
+  static Color get surfaceAlt => _pick(0xFFEEEEF5, 0xFF242233);
+  static Color get line => _pick(0xFFE4E3EE, 0xFF2F2C42);
 
   // Text
-  static Color get graphite => _pick(0xFF1F2A33, 0xFFE6ECEE);
-  static Color get slate => _pick(0xFF5E6B75, 0xFF9DABB2);
-  static Color get mist => _pick(0xFF97A3AC, 0xFF6E7D85);
+  static Color get graphite => _pick(0xFF1E1C2D, 0xFFECEAF6);
+  static Color get slate => _pick(0xFF5F5C75, 0xFFA5A2BD);
+  static Color get mist => _pick(0xFF9895AD, 0xFF76738E);
 
   /// Dark in both themes: text on white pills and badges.
-  static const ink = Color(0xFF1F2A33);
+  static const ink = Color(0xFF1E1C2D);
 
-  /// Dark fill in both themes: the bottom navigation bar, snack bars.
-  static Color get night => _pick(0xFF1F2A33, 0xFF2B3A42);
+  /// Dark fill in both themes: snack bars.
+  static Color get night => _pick(0xFF1E1C2D, 0xFF2C2A40);
+
+  /// The bottom navigation bar: white in the light theme, a lifted dark surface in the dark one.
+  static Color get bar => _pick(0xFFFFFFFF, 0xFF242233);
+
+  /// Soft violet-tinted shadow under floating bars.
+  static Color get shadow => _pick(0x1F2B2660, 0x66000000);
 
   // Primary
-  static const turquoise = Color(0xFF0E9F9A);
-  static Color get turquoiseInk => _pick(0xFF0A7E7A, 0xFF56CFC8);
-  static Color get turquoiseTint => _pick(0xFFE2F4F2, 0xFF133432);
+  static const primary = Color(0xFF6B5FD3);
+  static Color get primaryInk => _pick(0xFF5144C0, 0xFFAEA6FF);
+  static Color get primaryTint => _pick(0xFFEEECFC, 0xFF29244A);
 
-  /// Deep turquoise in both themes: text on white buttons.
-  static const turquoiseDeep = Color(0xFF0A7E7A);
+  /// Deep violet in both themes: text on white buttons.
+  static const primaryDeep = Color(0xFF4E42B8);
 
   // Accents
   static const coral = Color(0xFFFF8A73);
@@ -50,10 +57,13 @@ class Brand {
   static const red = Color(0xFFD64545);
 }
 
-const _font = 'Manrope';
+/// Manrope for Russian; Montserrat for Kazakh, whose letters Ә, Ғ, Қ, Ң, Ұ Manrope lacks. In Russian, Kazakh
+/// names still render: Montserrat is the fallback.
+String get _font => L.isKk ? 'Montserrat' : 'Manrope';
+const _fallback = ['Montserrat'];
 
 TextStyle _t(double size, FontWeight w, {Color? color, double? height, double? spacing}) =>
-    TextStyle(fontFamily: _font, fontSize: size, fontWeight: w, color: color ?? Brand.graphite, height: height, letterSpacing: spacing);
+    TextStyle(fontFamily: _font, fontFamilyFallback: _fallback, fontSize: size, fontWeight: w, color: color ?? Brand.graphite, height: height, letterSpacing: spacing);
 
 /// Shared text styles.
 class T {
@@ -68,9 +78,9 @@ class T {
 
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(
-    seedColor: Brand.turquoise,
+    seedColor: Brand.primary,
     brightness: Brand.isDark ? Brightness.dark : Brightness.light,
-    primary: Brand.turquoise,
+    primary: Brand.primary,
     onPrimary: Colors.white,
     secondary: Brand.coral,
     surface: Brand.surface,
@@ -78,7 +88,7 @@ ThemeData buildTheme() {
     error: Brand.red,
   );
   // One look on both platforms: iPhone-style page transitions, back arrows and scrolling on Android too.
-  final base = ThemeData(useMaterial3: true, colorScheme: scheme, fontFamily: _font, platform: TargetPlatform.iOS);
+  final base = ThemeData(useMaterial3: true, colorScheme: scheme, fontFamily: _font, fontFamilyFallback: _fallback, platform: TargetPlatform.iOS);
   final pill = const StadiumBorder();
   return base.copyWith(
     scaffoldBackgroundColor: Brand.bg,
@@ -102,20 +112,20 @@ ThemeData buildTheme() {
       fillColor: Brand.surfaceAlt,
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
       labelStyle: _t(15, FontWeight.w500, color: Brand.slate),
-      floatingLabelStyle: _t(14, FontWeight.w700, color: Brand.turquoiseInk),
+      floatingLabelStyle: _t(14, FontWeight.w700, color: Brand.primaryInk),
       hintStyle: _t(15, FontWeight.w500, color: Brand.mist),
       prefixStyle: _t(16, FontWeight.w700),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Brand.turquoise, width: 1.6)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Brand.primary, width: 1.6)),
       errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Brand.red)),
       focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Brand.red, width: 1.6)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: Brand.turquoise,
+        backgroundColor: Brand.primary,
         foregroundColor: Colors.white,
-        disabledBackgroundColor: Brand.turquoise.withValues(alpha: 0.45),
+        disabledBackgroundColor: Brand.primary.withValues(alpha: 0.45),
         disabledForegroundColor: Colors.white,
         minimumSize: const Size.fromHeight(56),
         shape: pill,
@@ -132,11 +142,11 @@ ThemeData buildTheme() {
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(foregroundColor: Brand.turquoiseInk, textStyle: _t(15, FontWeight.w700)),
+      style: TextButton.styleFrom(foregroundColor: Brand.primaryInk, textStyle: _t(15, FontWeight.w700)),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: Brand.surface,
-      selectedColor: Brand.turquoise,
+      selectedColor: Brand.primary,
       disabledColor: Brand.surfaceAlt,
       labelStyle: _t(14, FontWeight.w700),
       secondaryLabelStyle: _t(14, FontWeight.w700, color: Colors.white),
@@ -157,7 +167,7 @@ ThemeData buildTheme() {
       ),
     ),
     floatingActionButtonTheme: const FloatingActionButtonThemeData(
-      backgroundColor: Brand.turquoise,
+      backgroundColor: Brand.primary,
       foregroundColor: Colors.white,
       shape: StadiumBorder(),
       elevation: 2,
@@ -182,16 +192,16 @@ ThemeData buildTheme() {
       contentTextStyle: _t(15, FontWeight.w500, color: Brand.slate, height: 1.45),
     ),
     listTileTheme: ListTileThemeData(
-      iconColor: Brand.turquoiseInk,
+      iconColor: Brand.primaryInk,
       titleTextStyle: _t(15.5, FontWeight.w700),
       subtitleTextStyle: _t(13, FontWeight.w500, color: Brand.slate),
     ),
     switchTheme: SwitchThemeData(
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Brand.turquoise : Brand.line),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Brand.primary : Brand.line),
       thumbColor: const WidgetStatePropertyAll(Colors.white),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: Brand.turquoise),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(color: Brand.primary),
   );
 }
 
@@ -201,17 +211,17 @@ class BrandMark extends StatelessWidget {
 
   final double size;
 
-  /// White letter on a turquoise tile (app icon look) or turquoise letter on a light background.
+  /// White letter on a violet tile (app icon look) or violet letter on a light background.
   final bool onTile;
 
   @override
   Widget build(BuildContext context) {
-    final mark = CustomPaint(size: Size.square(size), painter: _MarkPainter(letter: onTile ? Colors.white : Brand.turquoise));
+    final mark = CustomPaint(size: Size.square(size), painter: _MarkPainter(letter: onTile ? Colors.white : Brand.primary));
     if (!onTile) return mark;
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: Brand.turquoise, borderRadius: BorderRadius.circular(size * 0.3)),
+      decoration: BoxDecoration(color: Brand.primary, borderRadius: BorderRadius.circular(size * 0.3)),
       child: mark,
     );
   }

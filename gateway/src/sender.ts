@@ -37,3 +37,23 @@ export class GreenApiSender implements MessageSender {
     }
   }
 }
+
+/**
+ * Demo mode: real WhatsApp messages go only to the team's own numbers. Demo data uses made-up numbers,
+ * and some of them may belong to real people, who must not get codes from a hackathon demo.
+ */
+export class AllowListSender implements MessageSender {
+  readonly channel: 'whatsapp' | 'none';
+  private inner: MessageSender;
+  private allow: Set<string>;
+
+  constructor(inner: MessageSender, allow: string[]) {
+    this.inner = inner;
+    this.allow = new Set(allow);
+    this.channel = inner.channel;
+  }
+
+  async send(phone: string, text: string): Promise<boolean> {
+    return this.allow.has(phone) ? this.inner.send(phone, text) : false;
+  }
+}

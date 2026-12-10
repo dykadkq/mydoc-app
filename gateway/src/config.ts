@@ -19,18 +19,21 @@
  * DEMO_TRAFFIC       "0": demo clinics start with only the scripted visits (tests). Default: a lived-in schedule
  *                    with background patients, so the clinic dashboard has numbers to show.
  * GREEN_API_INSTANCE, GREEN_API_TOKEN       WhatsApp delivery of passwords and codes.
+ * WHATSAPP_ALLOW     Comma-separated phones. In demo mode WhatsApp messages go only to these numbers (the team's
+ *                    phones): demo data uses made-up numbers that may belong to real people. Others see the code
+ *                    on screen. Outside demo mode everyone gets messages and nothing is shown on screen.
  * MYDOC_BASE_URL     Default https://api.my-doc.kz/api
  * CANCEL_MIN_HOURS   Default 2.  SESSION_TTL_HOURS  Default 12.
  */
 
 import { Gateway } from './service.ts';
-import type { ClinicRuntime } from './service.ts';
+import type { BranchContact, ClinicRuntime } from './service.ts';
 import type { MyDocApi } from './mydoc/api.ts';
 import { RealMyDoc } from './mydoc/real.ts';
 import { MockMyDoc } from './mydoc/mock.ts';
 import { PersistentDemoMyDoc, SupabaseDemoStateStore } from './mydoc/persistent.ts';
 import type { DemoStateStore } from './mydoc/persistent.ts';
-import { DEMO_ACCOUNTS, DEMO_CLINICS } from './mydoc/fixtures.ts';
+import { DEMO_ACCOUNTS, DEMO_CLINICS, DEMO_CONTACTS } from './mydoc/fixtures.ts';
 import { MemoryStore, SupabaseStore } from './store.ts';
 import type { AccountStore } from './store.ts';
 import { MemoryWaitlist, SupabaseWaitlist } from './waitlist.ts';
@@ -38,15 +41,42 @@ import type { WaitlistStore } from './waitlist.ts';
 import { MemoryLimits, SupabaseLimits } from './limits.ts';
 import type { LimitStore } from './limits.ts';
 import { MemoryAudit, SupabaseAudit } from './audit.ts';
+import { MemoryReviews, SupabaseReviews } from './reviews.ts';
+import type { ReviewStore } from './reviews.ts';
+import { MemoryNews, SupabaseNews } from './news.ts';
+import type { NewsStore } from './news.ts';
+import { MemoryGuardians, SupabaseGuardians } from './guardians.ts';
+import type { GuardianStore } from './guardians.ts';
 import type { AuditLog } from './audit.ts';
-import { GreenApiSender, NoopSender } from './sender.ts';
+import { AllowListSender, GreenApiSender, NoopSender } from './sender.ts';
 import type { MessageSender } from './sender.ts';
 import { supabaseCredsFromEnv } from './supabase.ts';
 import { hashPassword, normPhone } from './crypto.ts';
 
 export type Env = Record<string, string | undefined>;
 
-type ClinicConfig = { id: string; name: string; token?: string; demo?: boolean; countryId?: number; sourceId?: number };
+type ClinicConfig = {
+  id: string;
+  name: string;
+  token?: string;
+  demo?: boolean;
+  countryId?: number;
+  sourceId?: number;
+  /** Optional contacts of the branches: [{"id":1,"address":"...","phone":"+7...","hours":"...","lat":43.2,"lon":76.9}]. */
+  branches?: ({ id: number } & BranchContact)[];
+};
+
+/** Keeps only well-formed branch contacts from CLINICS: an address, and a map point only when both numbers are sane. */
+function contactsFrom(list: ClinicConfig['branches']): Record<number, BranchContact> {
+  const out: Record<number, BranchContact> = {};
+  for (const b of Array.isArray(list) ? list : []) {
+    if (!Number.isInteger(b?.id) || typeof b.address !== 'string' || !b.address.trim()) continue;
+    const point = typeof b.lat === 'number' && typeof b.lon === 'number' && Math.abs(b.lat) <= 90 && Math.abs(b.lon) <= 180;
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    out[b.id] = { address: b.address.trim(), phone: text(b.phone), whatsapp: text(b.whatsapp), hours: text(b.hours), lat: point ? b.lat : null, lon: point ? b.lon : null };
+  }
+  return out;
+}
 
 type ExtraAccount = {
   phone: string;
@@ -95,6 +125,9 @@ export type GatewayOptions = {
   waitlist?: WaitlistStore;
   limits?: LimitStore;
   audit?: AuditLog;
+  reviews?: ReviewStore;
+  news?: NewsStore;
+  guardians?: GuardianStore;
   sender?: MessageSender;
 };
 
@@ -130,7 +163,8 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     } else {
       throw new Error(`Clinic "${cfg.id}" has neither a token nor "demo": true`);
     }
-    return { id: cfg.id, name: cfg.name, api, countryId: cfg.countryId ?? 1, sourceId: cfg.sourceId ?? 21 };
+    const contacts = cfg.branches ? contactsFrom(cfg.branches) : cfg.demo ? DEMO_CONTACTS[cfg.id] ?? {} : {};
+    return { id: cfg.id, name: cfg.name, api, countryId: cfg.countryId ?? 1, sourceId: cfg.sourceId ?? 21, contacts };
   });
 
   // The public demo secret is only for local runs: in the cloud sessions are signed with a key
@@ -142,11 +176,16 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
   const waitlist = opts.waitlist ?? (creds ? new SupabaseWaitlist(creds, opts.fetchImpl) : new MemoryWaitlist());
   const limits = opts.limits ?? (creds ? new SupabaseLimits(creds, opts.fetchImpl) : new MemoryLimits());
   const audit = opts.audit ?? (creds ? new SupabaseAudit(creds, opts.fetchImpl) : new MemoryAudit());
-  const sender =
-    opts.sender ??
-    (env.GREEN_API_INSTANCE && env.GREEN_API_TOKEN
-      ? new GreenApiSender(env.GREEN_API_INSTANCE, env.GREEN_API_TOKEN, env.GREEN_API_URL, opts.fetchImpl)
-      : new NoopSender());
+  const reviews = opts.reviews ?? (creds ? new SupabaseReviews(creds, opts.fetchImpl) : new MemoryReviews());
+  const news = opts.news ?? (creds ? new SupabaseNews(creds, opts.fetchImpl) : new MemoryNews());
+  const guardians = opts.guardians ?? (creds ? new SupabaseGuardians(creds, opts.fetchImpl) : new MemoryGuardians());
+  const green =
+    env.GREEN_API_INSTANCE && env.GREEN_API_TOKEN ? new GreenApiSender(env.GREEN_API_INSTANCE.trim(), env.GREEN_API_TOKEN.trim(), env.GREEN_API_URL, opts.fetchImpl) : null;
+  const allow = (env.WHATSAPP_ALLOW ?? '')
+    .split(',')
+    .map((p) => normPhone(p))
+    .filter((p) => /^7\d{10}$/.test(p));
+  const sender = opts.sender ?? (green ? (demo ? new AllowListSender(green, allow) : green) : new NoopSender());
 
   const extra = parseAccounts(env.ACCOUNTS);
   const demoClinicIds = new Set(clinics.filter((c) => c.api.mode === 'demo').map((c) => c.id));
@@ -164,6 +203,9 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     waitlist,
     limits,
     audit,
+    reviews,
+    news,
+    guardians,
     sender,
     secret,
     demo,
