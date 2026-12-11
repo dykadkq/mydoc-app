@@ -116,6 +116,21 @@ create table if not exists public.guardians (
 comment on table public.guardians is 'Parents asking to see a child''s records; the clinic owner confirms after the front desk checks the documents.';
 create index if not exists guardians_clinic_time on public.guardians (clinic_id, requested_at desc);
 
+create table if not exists public.chat_messages (
+  id          bigint      generated always as identity primary key,
+  thread_id   text        not null check (thread_id ~ '^(c\.[A-Za-z0-9_-]+\.[0-9]+|d\.[A-Za-z0-9_-]+\.[0-9]+\.[0-9]+)$'),
+  clinic_id   text        not null,
+  patient_id  bigint      not null,
+  doctor_id   bigint,
+  author_role text        not null check (author_role in ('patient', 'doctor', 'manager')),
+  author_name text        not null default '',
+  body        text        not null check (char_length(body) between 1 and 2000),
+  created_at  timestamptz not null default now()
+);
+comment on table public.chat_messages is 'Chats of a patient with the clinic''s concierge (doctor_id is null) or with a doctor they have a visit with. MyDoc has no chat methods; only the gateway reads and writes here.';
+create index if not exists chat_messages_thread on public.chat_messages (thread_id, id);
+create index if not exists chat_messages_clinic_doctor on public.chat_messages (clinic_id, doctor_id, id desc);
+
 alter table public.app_accounts enable row level security;
 alter table public.app_otp      enable row level security;
 alter table public.demo_state   enable row level security;
@@ -125,6 +140,7 @@ alter table public.audit_log    enable row level security;
 alter table public.reviews      enable row level security;
 alter table public.clinic_news  enable row level security;
 alter table public.guardians    enable row level security;
+alter table public.chat_messages enable row level security;
 
 revoke all on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist from anon, authenticated, public;
 grant select, insert, update, delete on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist to service_role;
@@ -143,3 +159,9 @@ grant select, insert, delete on table public.clinic_news to service_role;
 
 revoke all on table public.guardians from anon, authenticated, public;
 grant select, insert, update on table public.guardians to service_role;
+
+revoke all on table public.chat_messages from anon, authenticated, public;
+-- Messages are added and read; the gateway never edits or deletes them. Supabase's default privileges
+-- give service_role everything on a new table, so take that back first, as for the audit log.
+revoke all on table public.chat_messages from service_role;
+grant select, insert on table public.chat_messages to service_role;

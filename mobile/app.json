@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "MyDoc",
+    "slug": "mydoc",
+    "version": "1.0.0",
+    "scheme": "mydoc",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#F4F4F9",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "kz.hackathon.mydoc",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "kz.hackathon.mydoc",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#6B5FD3"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-secure-store",
+      "expo-font",
+      "expo-sharing",
+      [
+        "expo-notifications",
+        {
+          "color": "#6B5FD3"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "MyDoc покажет ближайший к вам филиал клиники."
+        }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "MyDoc добавит приём к врачу в ваш календарь."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

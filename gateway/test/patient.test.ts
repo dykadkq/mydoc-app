@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, TODAY } from './helpers.ts';
+import { setup, NOW, TODAY } from './helpers.ts';
 
 const ALIYA = '+7 700 000 00 01'; // card in both demo clinics
 const TIMUR = '87000000003'; // card in "samal" only, typed with a leading 8
@@ -117,6 +117,19 @@ test('cancel: own visit yes, foreign visit no, too late no', async () => {
   assert.equal(ok.status, 200);
   const past = (await call('GET', '/patient/appointments?scope=past', { token: aliya })).body;
   assert.equal(past.find((a: any) => a.id === later.id).status, 'cancelled');
+});
+
+test('a visit that is over but never marked by the clinic is not "waiting" any more', async () => {
+  let now = NOW;
+  const { call, login } = setup({}, () => now);
+  const aliya = await login('patient', ALIYA);
+  const soon = (await call('GET', '/patient/appointments?scope=upcoming', { token: aliya })).body.find((a: any) => a.clinicId === 'samal' && a.date === TODAY && a.timeFrom === '11:00');
+  assert.equal(soon.statusLabel, 'Ожидает приёма');
+  now = NOW + 4 * 3600_000; // 14:00, the clinic still has not marked the 11:00 visit
+  const past = (await call('GET', '/patient/appointments?scope=past', { token: aliya })).body.find((a: any) => a.id === soon.id);
+  assert.equal(past.isPast, true);
+  assert.equal(past.status, 'waiting', 'the MyDoc status itself is untouched');
+  assert.equal(past.statusLabel, 'Визит не отмечен');
 });
 
 test('move keeps services and checks the new slot', async () => {

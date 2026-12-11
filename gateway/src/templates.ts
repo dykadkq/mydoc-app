@@ -1,7 +1,7 @@
 /**
  * Protocol templates. MyDoc API v1.1 does not expose its templates yet, so these mirror
  * the three kinds named in the case: consultation, ultrasound and a certificate.
- * A filled template becomes `details` groups, the same structure /patient-seeing returns.
+ * A filled template becomes `details` groups, the same structure /patientseeing returns.
  */
 
 export type FieldType = 'text' | 'multiline' | 'select' | 'number' | 'date' | 'checkbox';

@@ -149,7 +149,7 @@ export type CreateAppointmentBody = {
   day: string; // YYYY-MM-DD
   time_from: string; // HH:MM
   country_id: number;
-  source: number;
+  source?: number; // id from /patientsources; left out when the clinic lists none
   cl_id?: number;
 } & Partial<NewPatientFields>;
 

@@ -4,7 +4,7 @@
  * never from the request), a doctor only reaches clinics and patients they work with.
  */
 
-import type { MyDocApi, RawBranch, RawJournal, RawPatient, RawSeeing, RawService, RawSlot } from './mydoc/api.ts';
+import type { MyDocApi, RawBranch, RawJournal, RawPatient, RawSeeing, RawService, RawSlot, RawSource } from './mydoc/api.ts';
 import { HttpError } from './http.ts';
 import type { Account, AccountStore, Role } from './store.ts';
 import type { MessageSender } from './sender.ts';
@@ -16,9 +16,12 @@ import type { ReviewRow, ReviewStore } from './reviews.ts';
 import { demoNewsRows } from './news.ts';
 import type { NewsStore } from './news.ts';
 import type { GuardianRow, GuardianStore } from './guardians.ts';
+import { Chats } from './chats.ts';
+import type { ChatStore } from './chats.ts';
 import { dayPulse, weekPulse } from './pulse.ts';
 import type { People } from './pulse.ts';
 import { TEMPLATES, buildDetails, findTemplate } from './templates.ts';
+import { phpUnserialize } from './mydoc/php.ts';
 import { hashPassword, maskPhone, normPhone, randomDigits, randomPassword, sha256Hex, signToken, verifyPassword, verifyToken } from './crypto.ts';
 import { addDays, ageOn, isDate, isTime, localDayStartTs, nowLocalSec, secToHHMM, toRuDate, todayLocal, tsToLocalDate, tsToLocalTime } from './time.ts';
 
@@ -30,7 +33,8 @@ export type ClinicRuntime = {
   name: string;
   api: MyDocApi;
   countryId: number;
-  sourceId: number;
+  /** `source` for bookings from the app. Not set in CLINICS → picked from the clinic's /patientsources. */
+  sourceId?: number;
   /** Branch id → address, phone, hours and map point. */
   contacts?: Record<number, BranchContact>;
 };
@@ -56,6 +60,8 @@ export type Deps = {
   reviews: ReviewStore;
   news: NewsStore;
   guardians: GuardianStore;
+  /** Patient–concierge and patient–doctor messages (MyDoc has no chat methods). */
+  chats: ChatStore;
   sender: MessageSender;
   secret: string;
   demo: boolean;
@@ -124,10 +130,20 @@ export type VisitDto = {
   sections: { title: string; text: string }[];
 };
 
-/** MyDoc protocol data may arrive as HTML or JSON; the app wants plain text. */
+/**
+ * MyDoc protocol data, as plain text for the app. The live API keeps each group as PHP serialize() output
+ * (see protocolFields); demo data and older records hold HTML or JSON.
+ */
 export function cleanText(data: string | null): string {
   if (!data) return '';
   const s = data.trim();
+  if (/^a:\d+:\{/.test(s)) {
+    try {
+      return protocolFields(phpUnserialize(s));
+    } catch {
+      // not PHP after all, keep going
+    }
+  }
   if (s.startsWith('{') || s.startsWith('[')) {
     try {
       const v = JSON.parse(s);
@@ -137,17 +153,67 @@ export function cleanText(data: string | null): string {
       // not JSON, keep going
     }
   }
-  return s
+  return htmlToText(s);
+}
+
+const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", hellip: '…', mdash: '—', ndash: '–', laquo: '«', raquo: '»', deg: '°', plusmn: '±', times: '×' };
+
+function htmlToText(s: string): string {
+  // In HTML a line break in the source is only a space; the tags decide where lines go, and empty ones are dropped.
+  const html = /<\/?[a-z][^>]*>/i.test(s);
+  const text = (html ? s.replace(/\s*[\r\n]+\s*/g, ' ') : s)
     .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
     .replace(/<\/(p|div|li|tr|h\d)>/gi, '\n')
+    .replace(/<\/t[dh]>/gi, ' ')
     .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? m;
+      const cp = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    })
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim());
+  return (html ? text.filter(Boolean).join('\n') : text.join('\n').replace(/\n{3,}/g, '\n\n')).trim();
+}
+
+/**
+ * The name a protocol gives itself in its first group ("Прием врача терапевта", "Ультразвуковое исследование
+ * почек"): an empty group, or one named like a visit. It names a visit that has no matching booking.
+ */
+export function protocolHeading(groups: { group_num: number; group_name: string; data: string | null }[]): string {
+  const head = [...groups].sort((a, b) => a.group_num - b.group_num)[0];
+  if (!head) return '';
+  const looksLikeTitle = !cleanText(head.data) || /при[её]м|исследован|протокол|консультац|осмотр|узи/i.test(head.group_name);
+  return looksLikeTitle ? htmlToText(head.group_name) : '';
+}
+
+/**
+ * One group of a MyDoc protocol: a list of fields, each [label, kind, template, id, flags, value].
+ * The value is what the doctor entered; the template holds a select's options or a number's unit.
+ */
+function protocolFields(v: unknown): string {
+  if (!Array.isArray(v)) throw new Error('not a field list');
+  const lines: string[] = [];
+  for (const row of v) {
+    if (!Array.isArray(row) || row.length < 6) throw new Error('not a protocol field');
+    const label = htmlToText(String(row[0] ?? ''));
+    const kind = String(row[1] ?? '');
+    const template = String(row[2] ?? '').trim();
+    let value = htmlToText(String(row[5] ?? ''));
+    if (!value) continue;
+    if (kind === 'numbers' && template && !/^\d+$/.test(template)) value = `${value} ${template}`;
+    else if (kind === 'mkb') value = [...new Set(value.split('|').map((x) => x.trim()).filter((x) => x && !/^\d+$/.test(x)))].join('\n');
+    else if (kind === 'calc') {
+      // Organ sizes come as "length:width:depth:volume"; other calculators put a date before the first colon.
+      const m = value.match(/^([\d.,]+):([\d.,]+):([\d.,]+):(.+)$/);
+      value = m ? `${m[1]} × ${m[2]} × ${m[3]}, объём ${m[4]}` : value.replace(':', ', ');
+    }
+    if (!label) lines.push(value);
+    else if (value.includes('\n')) lines.push(`${label}${/[:=?]$/.test(label) ? '' : ':'}\n${value}`);
+    else lines.push(`${label}${/[:=?]$/.test(label) ? '' : ':'} ${value}`);
+  }
+  return lines.join('\n');
 }
 
 /** Start times inside free windows: the window start, then every 15 minutes while the visit still fits. */
@@ -178,6 +244,16 @@ export function nextVisitDate(v: RawSeeing): string | null {
   return null;
 }
 
+/**
+ * Where a booking from the app comes from, out of the clinic's /patientsources: a source for the app or online
+ * booking if the clinic has one, then "Интернет", then the first. The organizers' test clinic lists Instagramm,
+ * Интернет, 2gis, Пешеход and Повторные, so a booking there goes in as «Интернет». No sources → none sent.
+ */
+export function pickSource(list: RawSource[]): number | undefined {
+  const by = (re: RegExp) => list.find((s) => re.test(s.name));
+  return (by(/прилож|mobile|онлайн|online/i) ?? by(/интернет|internet|сайт/i) ?? list[0])?.id;
+}
+
 export function startTimes(slots: RawSlot[], durationSec: number, minStartSec: number): string[] {
   const out: string[] = [];
   for (const w of slots) {
@@ -192,10 +268,13 @@ export function startTimes(slots: RawSlot[], durationSec: number, minStartSec: n
 
 export class Gateway {
   readonly deps: Deps;
+  /** Chats with the concierge and with doctors: see chats.ts for who may write where. */
+  readonly chats: Chats;
   private idem = new Map<string, { exp: number; value: unknown }>();
 
   constructor(deps: Deps) {
     this.deps = deps;
+    this.chats = new Chats({ clinics: deps.clinics, store: deps.chats, now: deps.now });
   }
 
   private get now() {
@@ -628,11 +707,13 @@ export class Gateway {
 
   private toAppointment(c: ClinicRuntime, j: RawJournal, d: Dict, patient?: RawPatient): AppointmentDto {
     const active = j.rec_status === 1;
-    const [status, statusLabel] = active ? (STATUS[j.status] ?? ['unknown', 'Статус уточняется']) : ['cancelled', 'Отменена'];
+    const isPast = j.timeto * 1000 < this.now;
+    const [status, label] = active ? (STATUS[j.status] ?? ['unknown', 'Статус уточняется']) : ['cancelled', 'Отменена'];
+    // A visit that is over but still "waiting" was never marked by the clinic: the patient is not still expected.
+    const statusLabel = active && isPast && [1, 4, 5].includes(j.status) ? 'Визит не отмечен' : label;
     const services = j.details
       .filter((x) => x.detail_status !== 0)
       .map((x) => ({ id: x.service_id, name: d.services.get(x.service_id)?.name ?? `Услуга №${x.service_id}`, price: Number(x.cost) || 0 }));
-    const isPast = j.timeto * 1000 < this.now;
     const canChange = active && !isPast && [1, 4, 5].includes(j.status) && j.timefrom * 1000 - this.now > this.deps.cancelMinHours * 3600 * 1000;
     const today = todayLocal(this.now);
     return {
@@ -659,6 +740,9 @@ export class Gateway {
 
   private toVisit(c: ClinicRuntime, v: RawSeeing, d: Dict, journal: RawJournal[]): VisitDto {
     const j = v.token ? journal.find((x) => x.token && x.token === v.token) : undefined;
+    const groups = [...v.details].sort((a, b) => a.group_num - b.group_num);
+    const sections = groups.map((x) => ({ title: htmlToText(x.group_name), text: cleanText(x.data) })).filter((x) => x.text);
+    const heading = protocolHeading(groups);
     return {
       id: v.id,
       clinicId: c.id,
@@ -668,8 +752,8 @@ export class Gateway {
       date: tsToLocalDate(j ? j.timefrom : v.create_date),
       doctorName: d.staff.get(v.user_id) ?? `Врач №${v.user_id}`,
       appointmentId: j?.id ?? null,
-      services: j ? j.details.map((x) => d.services.get(x.service_id)?.name ?? `Услуга №${x.service_id}`) : [],
-      sections: [...v.details].sort((a, b) => a.group_num - b.group_num).map((x) => ({ title: x.group_name, text: cleanText(x.data) })).filter((x) => x.text),
+      services: j ? j.details.map((x) => d.services.get(x.service_id)?.name ?? `Услуга №${x.service_id}`) : heading ? [heading] : [],
+      sections,
     };
   }
 
@@ -802,7 +886,7 @@ export class Gateway {
       day: b.date,
       time_from: b.time,
       country_id: c.countryId,
-      source: c.sourceId,
+      source: c.sourceId ?? pickSource(await c.api.patientSources()),
     };
     const body =
       patientId !== undefined
@@ -818,6 +902,7 @@ export class Gateway {
             cl_need_update: 0,
           };
     const created = await c.api.createAppointment(body);
+    this.chats.forget(clinicId, created.patient_id);
     await this.audit(s, 'appointment_booked', clinicId, created.patient_id, { appointmentId: created.id, doctorId: b.doctorId, date: b.date, time: b.time });
     const links = child ? s.links : { ...s.links, [clinicId]: created.patient_id };
     const [j] = await c.api.journal({ id: created.id });
@@ -957,6 +1042,7 @@ export class Gateway {
       service_ids: j.details.filter((x) => x.detail_status !== 0).map((x) => x.service_id).join(','),
     });
     const [moved] = await c.api.journal({ id });
+    this.chats.forget(clinicId, j.patient_id);
     await this.audit(s, 'appointment_moved', clinicId, j.patient_id, { appointmentId: id, date: b.date, time: b.time });
     await this.notifyWaitlist(c, j, s.phone);
     await this.dropWaits(s.phone, clinicId, b.doctorId ?? j.master_id, b.date);

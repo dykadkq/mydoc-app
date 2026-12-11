@@ -82,15 +82,19 @@ const TTL: Record<string, number> = {
   '/countries': 86400,
   '/patientsources': 86400,
   '/bookingservices': 120,
-  '/bookingstaff': 120,
+  // Who takes online bookings changes rarely, and the chat list asks for it on every poll.
+  '/bookingstaff': 600,
   '/patients': 120,
   '/worktime': 300,
   '/bookingavailability': 15,
   '/journal': 10,
-  '/patient-seeing': 30,
+  '/patientseeing': 30,
 };
 
 const MAX_PAGES = 4;
+
+/** MyDoc's answer to a path it does not have, sent with HTTP 200: "Ресурс [/api/patient-seeing] не найден." */
+const NO_ROUTE = /^Ресурс \[[^\]]*\] не найден/;
 
 /**
  * The live API sends visit and shift times as seconds from the start of `day` (local midnight), e.g. 32400 = 09:00.
@@ -115,6 +119,13 @@ export class RealMyDoc implements MyDocApi {
   private now: () => number;
   private limiter: Limiter;
   private cache = new Map<string, { exp: number; value: unknown }>();
+  /**
+   * GETs still on their way. Screens of the app ask for the same lists at once (upcoming and past visits, chats),
+   * and with one request per 2 s every duplicate costs a whole slot: a later caller joins the request in flight.
+   */
+  private inflight = new Map<string, Promise<unknown>>();
+  /** Bumped by every write: a GET that started before it must not put pre-write data into the cache. */
+  private generation = 0;
 
   constructor(opts: RealOptions) {
     this.baseUrl = (opts.baseUrl ?? 'https://api.my-doc.kz/api').replace(/\/+$/, '');
@@ -157,41 +168,59 @@ export class RealMyDoc implements MyDocApi {
   private fail(status: number, env: Envelope): never {
     const msg = env.Error || `Ошибка MyDoc API (HTTP ${status}).`;
     if (status === 401) throw new MyDocError('Шлюз не авторизован в MyDoc: проверьте токен клиники.', 502);
+    if (NO_ROUTE.test(msg)) throw new MyDocError(`Шлюз обратился к MyDoc по неверному адресу (${msg}). Нужна правка шлюза.`, 502);
     throw new MyDocError(msg, status >= 400 ? status : 409);
   }
 
-  /** GET with cache, one retry on network/5xx/429, pagination; 404 on a list means "nothing found". */
-  private async list<T>(path: string, q: Query = {}): Promise<T[]> {
-    const first = this.url(path, q);
-    const hit = this.cache.get(first);
-    if (hit && hit.exp > this.now()) return hit.value as T[];
-
-    const out: T[] = [];
-    let query: Query = { ...q };
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const { status, env } = await this.getWithRetry(this.url(path, query));
-      if (status === 404 || (env.IsSuccess === false && status === 200 && /не найден/i.test(env.Error ?? ''))) break;
-      if (status >= 400 || env.IsSuccess === false) this.fail(status, env);
-      const data = env.Data;
-      if (Array.isArray(data)) out.push(...(data as T[]));
-      else if (data) out.push(data as T);
-      const p = env.Pagination;
-      if (p?.HasMore && p.NextCursor) query = { ...q, cursor: p.NextCursor };
-      else if (p?.Page && p?.TotalPages && p.Page < p.TotalPages) query = { ...q, page: p.Page + 1 };
-      else break;
-    }
-    this.cache.set(first, { exp: this.now() + (TTL[path] ?? 30) * 1000, value: out });
-    return out;
+  /** A cached answer, the request already in flight for this URL, or a new one whose answer is cached for `ttl` seconds. */
+  private shared<T>(url: string, ttl: number, load: () => Promise<T>): Promise<T> {
+    const hit = this.cache.get(url);
+    if (hit && hit.exp > this.now()) return Promise.resolve(hit.value as T);
+    const running = this.inflight.get(url);
+    if (running) return running as Promise<T>;
+    const gen = this.generation;
+    const p = load()
+      .then((value) => {
+        if (gen === this.generation) this.cache.set(url, { exp: this.now() + ttl * 1000, value });
+        return value;
+      })
+      .finally(() => {
+        if (this.inflight.get(url) === p) this.inflight.delete(url);
+      });
+    this.inflight.set(url, p);
+    return p;
   }
 
-  private async one<T>(path: string, q: Query): Promise<T> {
+  /** GET with cache, one retry on network/5xx/429, pagination; 404 on a list means "nothing found". */
+  private list<T>(path: string, q: Query = {}): Promise<T[]> {
+    return this.shared(this.url(path, q), TTL[path] ?? 30, async () => {
+      const out: T[] = [];
+      let query: Query = { ...q };
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const { status, env } = await this.getWithRetry(this.url(path, query));
+        // "Ресурс [/api/x] не найден" means the path itself is wrong: that is a bug to surface, not an empty list.
+        const noRoute = NO_ROUTE.test(env.Error ?? '');
+        if (!noRoute && (status === 404 || (env.IsSuccess === false && status === 200 && /не найден/i.test(env.Error ?? '')))) break;
+        if (status >= 400 || env.IsSuccess === false) this.fail(status, env);
+        const data = env.Data;
+        if (Array.isArray(data)) out.push(...(data as T[]));
+        else if (data) out.push(data as T);
+        const p = env.Pagination;
+        if (p?.HasMore && p.NextCursor) query = { ...q, cursor: p.NextCursor };
+        else if (p?.Page && p?.TotalPages && p.Page < p.TotalPages) query = { ...q, page: p.Page + 1 };
+        else break;
+      }
+      return out;
+    });
+  }
+
+  private one<T>(path: string, q: Query): Promise<T> {
     const url = this.url(path, q);
-    const hit = this.cache.get(url);
-    if (hit && hit.exp > this.now()) return hit.value as T;
-    const { status, env } = await this.getWithRetry(url);
-    if (status >= 400 || env.IsSuccess === false) this.fail(status, env);
-    this.cache.set(url, { exp: this.now() + (TTL[path] ?? 30) * 1000, value: env.Data });
-    return env.Data as T;
+    return this.shared(url, TTL[path] ?? 30, async () => {
+      const { status, env } = await this.getWithRetry(url);
+      if (status >= 400 || env.IsSuccess === false) this.fail(status, env);
+      return env.Data as T;
+    });
   }
 
   private async getWithRetry(url: string): Promise<{ status: number; env: Envelope }> {
@@ -221,9 +250,13 @@ export class RealMyDoc implements MyDocApi {
   }
 
   private invalidate(prefixes: string[]) {
-    for (const key of this.cache.keys()) {
-      const path = new URL(key).pathname.replace(new URL(this.baseUrl).pathname, '');
-      if (prefixes.some((p) => path.startsWith(p))) this.cache.delete(key);
+    this.generation++;
+    const base = new URL(this.baseUrl).pathname;
+    for (const map of [this.cache, this.inflight] as Map<string, unknown>[]) {
+      for (const key of map.keys()) {
+        const path = new URL(key).pathname.replace(base, '');
+        if (prefixes.some((p) => path.startsWith(p))) map.delete(key);
+      }
     }
   }
 
@@ -258,8 +291,11 @@ export class RealMyDoc implements MyDocApi {
     const rows = await this.list<RawJournal>('/journal', { ...q, limit: 100 });
     return rows.map((j) => withAbsoluteTimes(j, j.day, ['timefrom', 'timeto']));
   }
-  patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }) {
-    return this.list<RawSeeing>('/patient-seeing', { ...q, limit: 100 });
+  async patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }) {
+    // MyDoc's answer in the hackathon chat (11.12.2026): use only records with status = 1. The live API spells the
+    // path without a hyphen and lists its filters on a bad one: id, patient_id, user_id, branch_id, status, ...
+    const rows = await this.list<RawSeeing>('/patientseeing', { ...q, status: 1, limit: 100 });
+    return rows.filter((r) => r.status === 1);
   }
   users(q: { id?: number; branch_id?: number }) {
     // The live API calls this filter `branche_id` and rejects `branch_id` with HTTP 400.

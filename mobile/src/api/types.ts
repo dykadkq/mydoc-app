@@ -1,0 +1,247 @@
+/** Shapes of the gateway's JSON (camelCase). Mirrors gateway/src/service.ts. */
+
+export type Role = 'patient' | 'doctor' | 'manager';
+
+export type ClinicRef = { id: string; name: string; mode?: 'live' | 'demo'; hasCard?: boolean };
+
+export type SessionDto = {
+  token: string;
+  expiresAt: string;
+  role: Role;
+  name: string;
+  clinics: ClinicRef[];
+  /** Set by the app, not the gateway: entered with a test account from the first screen, without a password. */
+  guest?: boolean;
+};
+
+export type DemoAccount = { role: Role; phone: string; password: string; label: string; email?: string };
+
+export type Meta = { demo: boolean; delivery: string; clinics: ClinicRef[]; demoAccounts: DemoAccount[] };
+
+export type Me = { role: Role; name: string; phone: string; clinics: ClinicRef[]; canSwitchToPatient: boolean };
+
+export type Branch = {
+  id: number;
+  name: string;
+  shortName?: string | null;
+  demo?: boolean;
+  address?: string | null;
+  phone?: string | null;
+  whatsapp?: string | null;
+  hours?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+};
+
+export type Service = {
+  id: number;
+  name: string;
+  categoryId?: number;
+  categoryName: string;
+  price: number;
+  priceFrom?: number;
+  priceTo?: number;
+  durationMin: number;
+  firstDate?: string | null;
+};
+
+export type Doctor = {
+  id: number;
+  name: string;
+  position: string;
+  photo?: string | null;
+  rating?: number | null;
+  reviewsCount?: number;
+  price?: number | null;
+  durationMin?: number | null;
+};
+
+export type Slots = { date: string | null; durationMin: number; times: string[]; full: boolean; availableDates: string[] };
+
+export type ApptService = { id: number; name: string; price: number };
+
+export type Appointment = {
+  id: number;
+  clinicId: string;
+  clinicName: string;
+  branchId: number;
+  branchName: string;
+  date: string;
+  timeFrom: string;
+  timeTo: string;
+  doctorId: number;
+  doctorName: string;
+  doctorPhoto?: string | null;
+  services: ApptService[];
+  total: number;
+  status: string;
+  statusLabel: string;
+  isPast: boolean;
+  canChange: boolean;
+  patient?: { id: number; fio: string; age: number | null };
+  review?: { rating: number; tags: string[]; comment: string } | null;
+  canReview?: boolean;
+};
+
+export type BookResult = { appointment: Appointment; session: SessionDto | null };
+
+export type Visit = {
+  id: number;
+  clinicId: string;
+  clinicName: string;
+  demo?: boolean;
+  branchName: string;
+  date: string;
+  doctorName: string;
+  appointmentId: number | null;
+  services: string[];
+  sections: { title: string; text: string }[];
+};
+
+export type FollowUp = {
+  id: string;
+  clinicId: string;
+  clinicName: string;
+  branchId: number;
+  branchName: string;
+  doctorId: number;
+  doctorName: string;
+  doctorPosition: string;
+  doctorPhoto?: string | null;
+  serviceId: number;
+  serviceName: string;
+  price: number;
+  durationMin: number;
+  visitDate: string;
+  recommendedDate: string;
+  overdue: boolean;
+  slotDate: string;
+  times: string[];
+};
+
+export type WaitEntry = {
+  id: string;
+  clinicId: string;
+  clinicName: string;
+  branchId: number;
+  doctorId: number;
+  doctorName: string;
+  doctorPosition: string;
+  doctorPhoto?: string | null;
+  serviceId: number;
+  serviceName: string;
+  price?: number | null;
+  durationMin?: number | null;
+  date: string;
+  status: 'waiting' | 'offered';
+  times: string[];
+};
+
+export type Child = { clinicId: string; clinicName: string; id: number; name: string; age: number | null; access: 'none' | 'pending' | 'confirmed' | 'rejected' };
+
+/** `demo`: a fictional post of a demo clinic; it cannot be deleted. */
+export type NewsItem = { id: string; clinicId: string; clinicName: string; title: string; body: string; date: string; demo?: boolean };
+
+/** Review tags the gateway accepts, with their labels. */
+export const GOOD_TAGS = ['attentive', 'explained', 'on_time', 'clean', 'polite_staff'] as const;
+export const BAD_TAGS = ['long_wait', 'rushed', 'unclear', 'rude'] as const;
+export const TAG_LABELS: Record<string, string> = {
+  attentive: 'Внимательный врач',
+  explained: 'Понятно объяснили',
+  on_time: 'Приняли вовремя',
+  clean: 'Чисто и уютно',
+  polite_staff: 'Вежливый персонал',
+  long_wait: 'Долгое ожидание',
+  rushed: 'Слишком быстрый приём',
+  unclear: 'Остались вопросы',
+  rude: 'Невежливо',
+};
+
+// ---------- doctor ----------
+
+export type DoctorClinic = { id: string; name: string; mode: string; branches: Branch[] };
+
+export type Schedule = { date: string; workHours: { from: string; to: string }[]; appointments: Appointment[] };
+
+export type PatientInfo = { id: number; fio: string; dob?: string | null; age?: number | null; sex?: string | null; phone?: string | null; iin?: string | null };
+
+export type PatientCard = { patient: PatientInfo; appointments: Appointment[]; visits: Visit[] };
+
+export type TemplateField = { id: string; label: string; type: 'text' | 'multiline' | 'number' | 'select' | 'date' | string; required?: boolean; options?: string[]; unit?: string; hint?: string };
+
+export type ProtocolTemplate = { id: string; name: string; kind: string; groups: { num: number; name: string; fields: TemplateField[] }[] };
+
+// ---------- clinic owner ----------
+
+export type ManagerClinic = { id: string; name: string; mode: string; branches: Branch[] };
+
+export type DoctorLoad = {
+  id: number;
+  name: string;
+  position: string;
+  photo?: string | null;
+  workMin: number;
+  bookedMin: number;
+  freeMin: number;
+  visits: number;
+  revenue: number;
+  load: number;
+};
+
+export type DayPulse = {
+  date: string;
+  isToday: boolean;
+  load: number;
+  freeMin: number;
+  extraVisits: number;
+  nextFree: { doctorName: string; time: string } | null;
+  revenueExpected: number;
+  counts: Record<string, number>;
+  doctors: DoctorLoad[];
+  waitlist: number;
+};
+
+export type WeekPulse = {
+  from: string;
+  to: string;
+  days: { date: string; visits: number; done: number; noShows: number; cancelled: number; revenue: number }[];
+  totals: { visits: number; done: number; noShows: number; cancelled: number; revenue: number; noShowRate: number; avgCheck: number };
+  topServices: { name: string; count: number; revenue: number }[];
+  topDoctors: { id: number; name: string; position?: string; photo?: string | null; visits: number; revenue: number }[];
+  tips: string[];
+};
+
+export type AuditItem = { action: string; time: string; title: string; actor: string; actorRole: string; patientId?: number | null };
+
+export type ReviewSummary = {
+  days: number;
+  count: number;
+  average: number | null;
+  stars: number[];
+  tags: { tag: string; count: number }[];
+  doctors: { name: string; average: number; count: number }[];
+  latest: { rating: number; comment: string; doctorName: string; date: string }[];
+};
+
+export type GuardianRequest = { id: number; childName: string; childAge?: number | null; parentName: string; parentPhone: string; status: string; requestedAt: string };
+
+// ---------- chats ----------
+
+export type ChatKind = 'concierge' | 'doctor';
+
+export type ChatThread = {
+  id: string;
+  clinicId: string;
+  clinicName: string;
+  kind: ChatKind;
+  /** Who is on the other side: the clinic's concierge, a doctor or a patient. */
+  title: string;
+  subtitle: string;
+  photo?: string | null;
+  patientId: number;
+  doctorId: number | null;
+  last: ChatMessage | null;
+  unread: number;
+};
+
+export type ChatMessage = { id: number; threadId: string; author: Role | 'system'; authorName: string; text: string; createdAt: string; mine: boolean };

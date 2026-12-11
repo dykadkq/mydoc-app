@@ -1,0 +1,239 @@
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Keyboard, Pressable, View } from 'react-native';
+
+import { errorText } from '@/api/client';
+import type { DemoAccount, SessionDto } from '@/api/types';
+import { tr } from '@/i18n';
+import { prettyPhone } from '@/lib/format';
+import { useApp } from '@/state/app';
+import { BrandMark } from '@/ui/brand';
+import { Badge, Button, Card, Field, Gap, Icon, Row, Screen, Segmented, Txt, useToast } from '@/ui/kit';
+import { useTheme } from '@/ui/theme';
+
+const ROLE_LABEL: Record<string, string> = { patient: 'Пациент', doctor: 'Врач', manager: 'Руководитель' };
+
+export default function Login() {
+  const router = useRouter();
+  const t = useTheme();
+  const toast = useToast();
+  const { api, signIn, meta, loadMeta } = useApp();
+  const [email, setEmail] = useState(false);
+  const [byCode, setByCode] = useState(false);
+  const [codeSent, setCodeSent] = useState(false);
+  const [login, setLogin] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!meta) void loadMeta();
+  }, [meta, loadMeta]);
+
+  const value = login.trim();
+
+  /** The gateway accepts +7…, 8… or 10 digits, so only the length is checked here. */
+  const problem = (): string | null => {
+    if (!value) return email ? tr('Введите почту.') : tr('Введите номер телефона.');
+    if (email || value.includes('@')) return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? null : tr('Проверьте адрес почты.');
+    const d = value.replace(/\D/g, '');
+    const ok = d.length === 10 || (d.length === 11 && (d.startsWith('7') || d.startsWith('8')));
+    return ok ? null : tr('Номер: 10 цифр после +7.');
+  };
+
+  const run = async (action: () => Promise<void>) => {
+    Keyboard.dismiss();
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finish = async (s: SessionDto) => {
+    await signIn(s);
+    router.replace('/');
+  };
+
+  const submit = () => {
+    const p = problem();
+    if (p) return setError(p);
+    if (byCode && !codeSent) {
+      return run(async () => {
+        const r = await api.post<{ sent: boolean; demoCode?: string }>('/auth/code', { login: value });
+        setCodeSent(true);
+        if (r.demoCode) {
+          setCode(r.demoCode);
+          toast(tr('Демо-режим: код {0} подставлен. В рабочем режиме он приходит в WhatsApp.', r.demoCode));
+        } else {
+          toast(tr('Если номер есть в клинике, код придёт в WhatsApp.'));
+        }
+      });
+    }
+    if (byCode) {
+      if (code.trim().length < 6) return setError(tr('Введите код из WhatsApp.'));
+      return run(async () => finish(await api.post<SessionDto>('/auth/code/verify', { login: value, code: code.trim() })));
+    }
+    if (!password) return setError(tr('Введите пароль.'));
+    return run(async () => finish(await api.post<SessionDto>('/auth/login', { login: value, password })));
+  };
+
+  /** Staff demo logins fill the e-mail, patients the phone: both ways get shown. */
+  const fillDemo = (a: DemoAccount) => {
+    setEmail(!!a.email);
+    setByCode(false);
+    setCodeSent(false);
+    setError(null);
+    setLogin(a.email ?? prettyPhone(a.phone));
+    setPassword(a.password);
+  };
+
+  const demo = meta?.demo ? meta.demoAccounts : [];
+
+  return (
+    <Screen back keyboard>
+      <BrandMark size={52} />
+      <Txt v="display" style={{ marginTop: 18 }}>
+        {tr('Вход')}
+      </Txt>
+      <Txt v="caption" style={{ marginTop: 6, fontSize: 14.5, lineHeight: 20 }}>
+        {tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте.')}
+      </Txt>
+      <Gap h={22} />
+
+      <Segmented
+        options={[
+          { key: 'password', label: tr('Пароль') },
+          { key: 'code', label: tr('Код в WhatsApp') },
+        ]}
+        value={byCode ? 'code' : 'password'}
+        onChange={(k) => {
+          setByCode(k === 'code');
+          setCodeSent(false);
+          setError(null);
+        }}
+      />
+      <Gap h={16} />
+
+      <Field
+        key={email ? 'email' : 'phone'}
+        label={email ? tr('Почта') : tr('Номер телефона')}
+        value={login}
+        onChangeText={(v) => {
+          setLogin(v);
+          setCodeSent(false);
+        }}
+        placeholder={email ? 'name@clinic.kz' : '+7 700 000 00 00'}
+        keyboardType={email ? 'email-address' : 'phone-pad'}
+        autoCapitalize="none"
+        autoComplete={email ? 'email' : 'tel'}
+        textContentType={email ? 'emailAddress' : 'telephoneNumber'}
+        returnKeyType="next"
+      />
+      <Pressable
+        onPress={() => {
+          setEmail(!email);
+          setLogin('');
+          setCodeSent(false);
+          setError(null);
+        }}
+        hitSlop={8}
+        style={{ alignSelf: 'flex-start', marginTop: 8, marginLeft: 4 }}
+      >
+        <Txt v="label" color={t.c.primaryInk}>
+          {email ? tr('Войти по номеру телефона') : tr('Врач или руководитель? Войти по почте')}
+        </Txt>
+      </Pressable>
+      <Gap h={14} />
+
+      {byCode ? (
+        codeSent ? (
+          <Field
+            label={tr('Код из WhatsApp')}
+            value={code}
+            onChangeText={setCode}
+            placeholder="000000"
+            keyboardType="number-pad"
+            maxLength={6}
+            textContentType="oneTimeCode"
+            autoComplete="one-time-code"
+          />
+        ) : (
+          <Card tone="primary" padding={14}>
+            <Row align="flex-start">
+              <Icon name="logo-whatsapp" size={20} color={t.c.primaryInk} />
+              <Txt v="caption" color={t.c.primaryInk} style={{ flex: 1 }}>
+                {tr('Пришлём одноразовый код в WhatsApp на номер, который знает клиника. Он действует 5 минут.')}
+              </Txt>
+            </Row>
+          </Card>
+        )
+      ) : (
+        <Field
+          label={tr('Пароль')}
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry={!showPassword}
+          autoCapitalize="none"
+          textContentType="password"
+          autoComplete="password"
+          returnKeyType="go"
+          onSubmitEditing={submit}
+          right={
+            <Pressable onPress={() => setShowPassword(!showPassword)} hitSlop={10}>
+              <Icon name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={t.c.slate} />
+            </Pressable>
+          }
+        />
+      )}
+
+      {error ? (
+        <Txt v="caption" color={t.c.red} style={{ marginTop: 12 }}>
+          {error}
+        </Txt>
+      ) : null}
+
+      <Gap h={18} />
+      <Button title={byCode && !codeSent ? tr('Получить код') : tr('Войти')} onPress={submit} loading={busy} />
+      {!byCode ? (
+        <Pressable onPress={() => setByCode(true)} style={{ alignSelf: 'center', marginTop: 14 }} hitSlop={8}>
+          <Txt v="label" color={t.c.primaryInk}>
+            {tr('Нет пароля или забыли? Войти по коду')}
+          </Txt>
+        </Pressable>
+      ) : null}
+
+      {demo.length ? (
+        <View style={{ marginTop: 30 }}>
+          <Row style={{ marginBottom: 10 }}>
+            <Txt v="heading" style={{ fontSize: 16, flex: 1 }}>
+              {tr('Тестовые входы, данные вымышленные')}
+            </Txt>
+            <Badge label={tr('Демо-режим')} tone="amber" />
+          </Row>
+          <View style={{ gap: 8 }}>
+            {demo.map((a) => (
+              <Card key={`${a.role}${a.phone}`} onPress={() => fillDemo(a)} padding={14}>
+                <Row>
+                  <View style={{ flex: 1 }}>
+                    <Txt v="bodyStrong">{a.label}</Txt>
+                    <Txt v="small">
+                      {tr(ROLE_LABEL[a.role] ?? a.role)} · {a.email ?? prettyPhone(a.phone)}
+                    </Txt>
+                  </View>
+                  <Icon name="arrow-forward-circle" size={26} color={t.c.primary} />
+                </Row>
+              </Card>
+            ))}
+          </View>
+        </View>
+      ) : null}
+    </Screen>
+  );
+}

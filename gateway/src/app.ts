@@ -138,6 +138,17 @@ const routes: Route[] = [
     const values = b.values && typeof b.values === 'object' ? (b.values as Record<string, unknown>) : {};
     return gw.saveProtocol(s, p[0], { appointmentId: int(b, 'appointmentId')!, templateId: str(b, 'templateId', { required: true }), values });
   }],
+  // ---- chats: every role, access is checked per thread ----
+  ['GET', /^\/chats$/, async ({ gw, session }) => gw.chats.list(await session())],
+  ['GET', /^\/chats\/thread$/, async ({ gw, url, session }) => {
+    const q = url.searchParams;
+    return gw.chats.thread(await session(), { id: q.get('id'), clinicId: q.get('clinicId'), doctorId: int(q, 'doctorId', false), patientId: int(q, 'patientId', false), kind: q.get('kind') });
+  }],
+  ['GET', /^\/chats\/([\w.-]+)\/messages$/, async ({ gw, p, url, session }) => gw.chats.messages(await session(), p[0], int(url.searchParams, 'after', false) ?? 0)],
+  ['POST', /^\/chats\/([\w.-]+)\/messages$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    return gw.chats.send(s, p[0], (await body()).text);
+  }],
   // ---- clinic owner ----
   ['GET', /^\/manager\/clinics$/, async ({ gw, session }) => gw.managerClinics(await session())],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/pulse$/, async ({ gw, p, url, session }) => {

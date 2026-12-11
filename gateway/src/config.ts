@@ -3,6 +3,7 @@
  *
  * CLINICS            JSON array: [{"id":"samal","name":"...","token":"<MyDoc token>","countryId":1,"sourceId":21}]
  *                    A clinic with "demo": true uses the built-in demo data instead of the live API.
+ *                    "sourceId" is optional: without it bookings take a source from the clinic's /patientsources.
  *                    Not set → both demo clinics.
  * DEMO_MODE          "1": seed demo logins and show passwords/codes on screen. Default: on when CLINICS is not set.
  * SESSION_SECRET     Signing key for sessions. On Supabase it may stay unset: the key is then derived
@@ -27,6 +28,8 @@
  */
 
 import { Gateway } from './service.ts';
+import { MemoryChats, SupabaseChats } from './chats.ts';
+import type { ChatStore } from './chats.ts';
 import type { BranchContact, ClinicRuntime } from './service.ts';
 import type { MyDocApi } from './mydoc/api.ts';
 import { RealMyDoc } from './mydoc/real.ts';
@@ -128,6 +131,7 @@ export type GatewayOptions = {
   reviews?: ReviewStore;
   news?: NewsStore;
   guardians?: GuardianStore;
+  chats?: ChatStore;
   sender?: MessageSender;
 };
 
@@ -164,7 +168,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
       throw new Error(`Clinic "${cfg.id}" has neither a token nor "demo": true`);
     }
     const contacts = cfg.branches ? contactsFrom(cfg.branches) : cfg.demo ? DEMO_CONTACTS[cfg.id] ?? {} : {};
-    return { id: cfg.id, name: cfg.name, api, countryId: cfg.countryId ?? 1, sourceId: cfg.sourceId ?? 21, contacts };
+    return { id: cfg.id, name: cfg.name, api, countryId: cfg.countryId ?? 1, sourceId: cfg.sourceId, contacts };
   });
 
   // The public demo secret is only for local runs: in the cloud sessions are signed with a key
@@ -179,6 +183,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
   const reviews = opts.reviews ?? (creds ? new SupabaseReviews(creds, opts.fetchImpl) : new MemoryReviews());
   const news = opts.news ?? (creds ? new SupabaseNews(creds, opts.fetchImpl) : new MemoryNews());
   const guardians = opts.guardians ?? (creds ? new SupabaseGuardians(creds, opts.fetchImpl) : new MemoryGuardians());
+  const chats = opts.chats ?? (creds ? new SupabaseChats(creds, opts.fetchImpl) : new MemoryChats());
   const green =
     env.GREEN_API_INSTANCE && env.GREEN_API_TOKEN ? new GreenApiSender(env.GREEN_API_INSTANCE.trim(), env.GREEN_API_TOKEN.trim(), env.GREEN_API_URL, opts.fetchImpl) : null;
   const allow = (env.WHATSAPP_ALLOW ?? '')
@@ -206,6 +211,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     reviews,
     news,
     guardians,
+    chats,
     sender,
     secret,
     demo,
