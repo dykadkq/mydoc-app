@@ -3,7 +3,7 @@
 [![Проверки](https://github.com/dykadkq/mydoc-app/actions/workflows/ci.yml/badge.svg)](https://github.com/dykadkq/mydoc-app/actions/workflows/ci.yml)
 
 **Android (GitHub):** [MyDoc.apk](https://github.com/dykadkq/mydoc-app/releases/latest/download/MyDoc.apk), исходники в этом репозитории.
-**iOS (Expo Go):** ссылка `exp://…` и QR-код появляются после `npx expo start --tunnel` в папке `mobile/` (раздел «Как открыть на iPhone»).
+**iOS (Expo Go):** ссылка вида `exps://…on.expo.app` и QR-код появляются после `npx expo start --tunnel` в папке `mobile/` (раздел «Как открыть на iPhone»).
 
 Кейс MedTech Hackathon 2026. Одно приложение на React Native + TypeScript + Expo для iOS и Android, поверх МИС MyDoc и её REST API. Своей медицинской базы нет: записи, карточки и протоколы живут в MyDoc. Приложение лежит в [mobile/](mobile/), шлюз — в [gateway/](gateway/). Первая версия на Flutter осталась в [app/](app/) для истории.
 
@@ -185,7 +185,7 @@ cd mobile
 npx expo login      # один раз
 npm run tunnel
 ```
-Ссылку `exp://…exp.direct` из терминала вставляют в Google-форму как «iOS (Expo Go)», рядом можно приложить QR.
+Ссылку из строки `Metro: exps://…on.expo.app` в терминале вставляют в Google-форму как «iOS (Expo Go)», рядом можно приложить QR. Живёт она, пока туннель запущен. После перезапуска адрес может смениться, поэтому сверьте его с тем, что стоит в форме.
 
 Приложение ходит в облачный шлюз, поэтому работает с любого телефона. Пока идёт проверка, Mac должен быть включён и не спать: это условие Expo Go. Не дать ему уснуть: `caffeinate -ims npm run tunnel`.
 
