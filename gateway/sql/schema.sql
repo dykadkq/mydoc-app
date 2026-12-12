@@ -174,6 +174,37 @@ create table if not exists public.outages (
 comment on table public.outages is 'Broken equipment per branch (MyDoc has no equipment, so a machine is a set of services). Patients booked on it in the window are told; new bookings on those services and days are refused until resolved_at is set. No patient data here.';
 create index if not exists outages_open on public.outages (clinic_id, date_to) where resolved_at is null;
 
+create table if not exists public.patient_profiles (
+  phone       text        primary key check (phone ~ '^7[0-9]{10}$'),
+  fio         text        not null check (char_length(fio) between 3 and 100),
+  birth_date  date        not null,
+  sex         smallint    not null check (sex in (0, 1)),
+  iin         text        check (iin ~ '^[0-9]{12}$'),
+  consent_at  timestamptz not null,
+  created_at  timestamptz not null default now()
+);
+comment on table public.patient_profiles is 'People who registered in the app with a phone and a WhatsApp code but have no card in any clinic yet. The first booking opens the card in MyDoc from this profile; after that the clinic card wins. Personal data: only the gateway reads and writes here.';
+
+create table if not exists public.family_members (
+  id            bigint      generated always as identity primary key,
+  owner_phone   text        not null check (owner_phone ~ '^7[0-9]{10}$'),
+  member_iin    text        not null check (member_iin ~ '^[0-9]{12}$'),
+  member_name   text        not null,
+  birth_date    date,
+  sex           smallint,
+  relation      text        not null check (relation in ('child', 'parent', 'spouse', 'grandparent', 'other')),
+  cards         jsonb       not null check (jsonb_typeof(cards) = 'array'),
+  member_phone  text,
+  status        text        not null check (status in ('code', 'clinic', 'confirmed')),
+  code_hash     text,
+  code_expires  bigint,
+  attempts      integer     not null default 0,
+  created_at    timestamptz not null default now(),
+  confirmed_at  timestamptz,
+  unique (owner_phone, member_iin)
+);
+comment on table public.family_members is 'Family mode: relatives a patient added by IIN. Records open only with the relative''s WhatsApp-code consent (status confirmed) or the clinic''s confirmation (status clinic, decided in guardians). Only the gateway reads and writes here.';
+
 alter table public.app_accounts enable row level security;
 alter table public.app_otp      enable row level security;
 alter table public.demo_state   enable row level security;
@@ -186,6 +217,8 @@ alter table public.guardians    enable row level security;
 alter table public.chat_messages enable row level security;
 alter table public.protocols    enable row level security;
 alter table public.outages      enable row level security;
+alter table public.patient_profiles enable row level security;
+alter table public.family_members enable row level security;
 
 revoke all on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist from anon, authenticated, public;
 grant select, insert, update, delete on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist to service_role;
@@ -221,3 +254,13 @@ revoke all on table public.outages from anon, authenticated, public;
 revoke all on table public.outages from service_role;
 grant select, insert on table public.outages to service_role;
 grant update (resolved_at) on table public.outages to service_role;
+
+revoke all on table public.patient_profiles from anon, authenticated, public;
+-- A profile is created and corrected by its owner through the gateway; it is never deleted from here.
+revoke all on table public.patient_profiles from service_role;
+grant select, insert, update on table public.patient_profiles to service_role;
+
+revoke all on table public.family_members from anon, authenticated, public;
+-- A patient adds, confirms and removes relatives; nothing else changes here.
+revoke all on table public.family_members from service_role;
+grant select, insert, update, delete on table public.family_members to service_role;

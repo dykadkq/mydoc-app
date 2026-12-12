@@ -21,7 +21,7 @@ test("a parent sees the child, books the paediatrician and manages the child's v
   assert.equal(me.name, 'Серикова Алия Каиратовна', "the mother's own card, not the daughter's, though both carry the number");
 
   const kids = (await call('GET', '/patient/children', { token: aliya })).body;
-  assert.deepEqual(kids, [{ clinicId: 'bereke', clinicName: 'Демо-клиника «Береке»', id: AISULU, name: 'Серикова Айсулу Ерлановна', age: 6, access: 'none' }]);
+  assert.deepEqual(kids, [{ clinicId: 'bereke', clinicName: 'Медцентр «Береке»', id: AISULU, name: 'Серикова Айсулу Ерлановна', age: 6, access: 'none', kind: 'phone', relation: 'child', memberId: null }]);
 
   const slots = (await call('GET', `/clinics/bereke/branches/1/slots?serviceId=501&doctorId=${PAEDIATRICIAN}&date=2026-12-10`, { token: aliya })).body;
   const time = slots.times[0];

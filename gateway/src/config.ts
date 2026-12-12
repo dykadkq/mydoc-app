@@ -36,6 +36,10 @@ import { Dictation } from './dictation.ts';
 import type { Structurer } from './dictation.ts';
 import { MemoryOutages, SupabaseOutages } from './outages.ts';
 import type { OutageStore } from './outages.ts';
+import { MemoryProfiles, SupabaseProfiles } from './profiles.ts';
+import type { ProfileStore } from './profiles.ts';
+import { MemoryFamily, SupabaseFamily } from './family.ts';
+import type { FamilyStore } from './family.ts';
 import type { BranchContact, ClinicRuntime } from './service.ts';
 import type { MyDocApi } from './mydoc/api.ts';
 import { RealMyDoc } from './mydoc/real.ts';
@@ -142,6 +146,8 @@ export type GatewayOptions = {
   protocols?: ProtocolStore;
   dictation?: Structurer;
   outages?: OutageStore;
+  profiles?: ProfileStore;
+  family?: FamilyStore;
   sender?: MessageSender;
 };
 
@@ -231,6 +237,8 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     chats,
     protocols,
     dictation: opts.dictation ?? Dictation.fromKey(env.ANTHROPIC_API_KEY),
+    family: opts.family ?? (creds ? new SupabaseFamily(creds, opts.fetchImpl) : new MemoryFamily()),
+    profiles: opts.profiles ?? (creds ? new SupabaseProfiles(creds, opts.fetchImpl) : new MemoryProfiles()),
     outages: opts.outages ?? (creds ? new SupabaseOutages(creds, opts.fetchImpl) : new MemoryOutages()),
     sender,
     secret,

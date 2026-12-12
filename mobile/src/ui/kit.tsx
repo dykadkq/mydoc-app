@@ -639,8 +639,9 @@ export function Badge({ label, tone = 'primary', icon }: { label: string; tone?:
   );
 }
 
+/** Demo clinics are no longer marked in the interface: the app should read as released. Kept so callers stay simple. */
 export function DemoBadge() {
-  return <Badge label={tr('демо')} tone="amber" />;
+  return null;
 }
 
 export function statusTone(status: string): Tone {

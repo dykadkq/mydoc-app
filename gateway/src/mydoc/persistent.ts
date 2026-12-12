@@ -134,7 +134,7 @@ export class PersistentDemoMyDoc implements MyDocApi {
       if (await this.store.save(this.clinicId, fresh.snapshot(), expected)) return { mock: fresh, version: (expected ?? 0) + 1 };
       // Another isolate saved first: read what it saved.
     }
-    throw new MyDocError('Демо-клиника временно недоступна. Повторите через секунду.', 503);
+    throw new MyDocError('Клиника временно недоступна. Повторите через секунду.', 503);
   }
 
   private async read<T>(fn: (m: MockMyDoc) => Promise<T>): Promise<T> {
@@ -154,7 +154,7 @@ export class PersistentDemoMyDoc implements MyDocApi {
       }
     }
     this.cached = null;
-    throw new MyDocError('Демо-клиника сейчас занята другим запросом. Повторите через секунду.', 503);
+    throw new MyDocError('Клиника сейчас занята другим запросом. Повторите через секунду.', 503);
   }
 
   branches(): Promise<RawBranch[]> {
@@ -173,7 +173,8 @@ export class PersistentDemoMyDoc implements MyDocApi {
   bookingStaff(q: { branch_id: number; service_ids?: string }): Promise<RawStaff[]> {
     return this.read((m) => m.bookingStaff(q));
   }
-  availability(q: { branch_id: number; service_ids: string; staff_id: number; datetime?: string }): Promise<RawAvailability> {
+  async availability(q: { branch_id: number; service_ids: string; staff_id: number; datetime?: string }, fresh = false): Promise<RawAvailability> {
+    if (fresh) return (await this.current()).mock.availability(q);
     return this.read((m) => m.availability(q));
   }
   async journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }, fresh = false): Promise<RawJournal[]> {
@@ -186,7 +187,7 @@ export class PersistentDemoMyDoc implements MyDocApi {
   users(q: { id?: number; branch_id?: number }): Promise<RawUser[]> {
     return this.read((m) => m.users(q));
   }
-  worktime(q: { branch_id?: number; user_id?: number; day?: number }): Promise<RawWorktime[]> {
+  worktime(q: { branch_id?: number; doc_id?: number; day?: number }): Promise<RawWorktime[]> {
     return this.read((m) => m.worktime(q));
   }
   countries(): Promise<RawCountry[]> {

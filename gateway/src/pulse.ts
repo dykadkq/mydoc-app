@@ -47,7 +47,8 @@ function subtract(segs: Seg[], busy: Seg[]): Seg[] {
 export function dayPulse(journal: RawJournal[], work: RawWorktime[], people: People, freeFromTs: number, avgVisitMin = 30) {
   const shifts = new Map<number, Seg[]>();
   for (const w of work) {
-    const id = w.user_id || w.doc_id;
+    // doc_id is the doctor; user_id is whoever typed the shift in (the administrator in the live clinic).
+    const id = w.doc_id || w.user_id;
     shifts.set(id, [...(shifts.get(id) ?? []), [w.time_from, w.time_to]]);
   }
   const busy = new Map<number, { segs: Seg[]; visits: number; revenue: number }>();

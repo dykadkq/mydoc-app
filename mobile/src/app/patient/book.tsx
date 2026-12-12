@@ -7,8 +7,9 @@ import { tr } from '@/i18n';
 import { addDays, chipDay, longDate, money, plural, todayYmd } from '@/lib/format';
 import { defaultPlace, getDoctors, getServices, getSlots, mainService, type Place } from '@/lib/catalog';
 import { useLoad } from '@/lib/useLoad';
+import { favKey, toggleFavorite, useFavorites } from '@/lib/favorites';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Card, CategoryArt, Chip, Empty, Icon, Row, Screen, Section, Skeleton, TimeChip, Txt } from '@/ui/kit';
+import { Async, Avatar, Button, Card, CategoryArt, Chip, Empty, Field, Icon, Row, Screen, Section, Sheet, Skeleton, TimeChip, Txt } from '@/ui/kit';
 import { confirmHref } from '@/ui/offers';
 import { PlaceButton, PlaceSheet } from '@/ui/place';
 import { FadeIn, Tap } from '@/ui/motion';
@@ -31,6 +32,9 @@ export default function Book() {
   const [category, setCategory] = useState<string | null>(null);
   const [serviceId, setServiceId] = useState<number | null>(null);
   const [day, setDay] = useState<string>(NEAREST);
+  const [onlyFav, setOnlyFav] = useState(false);
+  const [symptoms, setSymptoms] = useState(false);
+  const favorites = useFavorites();
 
   useEffect(() => {
     if (place) return;
@@ -51,6 +55,8 @@ export default function Book() {
     setPlace(p);
     setCategory(null);
     setServiceId(null);
+    // Favourites belong to a clinic: the filter left on would show an empty list in the next one.
+    setOnlyFav(false);
   };
 
   const services = useLoad<Service[]>(
@@ -68,7 +74,12 @@ export default function Book() {
   const chosen = services.data?.find((s) => s.id === serviceId) ?? null;
 
   const q = query.trim().toLowerCase();
-  const shownDoctors = (doctors.data ?? []).filter((d) => !q || d.name.toLowerCase().includes(q) || d.position.toLowerCase().includes(q));
+  const favCount = place ? (doctors.data ?? []).filter((d) => favorites.has(favKey(place.clinic.id, d.id))).length : 0;
+  const shownDoctors = (doctors.data ?? [])
+    .filter((d) => !q || d.name.toLowerCase().includes(q) || d.position.toLowerCase().includes(q))
+    .filter((d) => !onlyFav || (place && favorites.has(favKey(place.clinic.id, d.id))))
+    // Favourites first even without the filter: the doctors a patient goes back to are at the top.
+    .sort((a, b) => (place ? Number(favorites.has(favKey(place.clinic.id, b.id))) - Number(favorites.has(favKey(place.clinic.id, a.id))) : 0));
   const serviceHits = q.length >= 2 ? (services.data ?? []).filter((s) => s.name.toLowerCase().includes(q) || s.categoryName.toLowerCase().includes(q)).slice(0, 6) : [];
 
   const chooseCategory = (c: string | null) => {
@@ -132,6 +143,17 @@ export default function Book() {
         </Card>
       ) : null}
 
+      <Card padding={14} style={{ marginTop: 12 }} onPress={() => setSymptoms(true)}>
+        <Row gap={12}>
+          <Icon name="chatbubble-ellipses-outline" size={22} color={t.c.primaryInk} />
+          <View style={{ flex: 1 }}>
+            <Txt v="bodyStrong">{tr('Не знаете, к какому врачу?')}</Txt>
+            <Txt v="small">{tr('Опишите, что беспокоит, и мы подскажем специалиста')}</Txt>
+          </View>
+          <Icon name="chevron-forward" size={18} color={t.c.mist} />
+        </Row>
+      </Card>
+
       <Section title={tr('Направления')} style={{ marginTop: 22 }} />
       <Async state={services} compact skeleton={<Skeleton height={104} />}>
         {() =>
@@ -159,6 +181,7 @@ export default function Book() {
       ) : null}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 16 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
+        <Chip label={favCount ? tr('Избранные ({0})', String(favCount)) : tr('Избранные')} icon={onlyFav ? 'heart' : 'heart-outline'} selected={onlyFav} onPress={() => setOnlyFav(!onlyFav)} />
         <Chip label={tr('Ближайшее')} selected={day === NEAREST} onPress={() => setDay(NEAREST)} />
         {days.map((d) => {
           const c = chipDay(d);
@@ -193,12 +216,25 @@ export default function Book() {
                 : null}
             </View>
           ) : (
-            <Empty icon="person-outline" title={q ? tr('Никого не нашли') : tr('Свободного времени нет')} text={q ? tr('Проверьте написание или выберите направление.') : tr('Попробуйте другую услугу или филиал.')} />
+            onlyFav ? (
+              <Empty icon="heart-outline" title={tr('Избранных врачей пока нет')} text={tr('Нажмите на сердечко в карточке врача, и он появится здесь.')} />
+            ) : <Empty icon="person-outline" title={q ? tr('Никого не нашли') : tr('Свободного времени нет')} text={q ? tr('Проверьте написание или выберите направление.') : tr('Попробуйте другую услугу или филиал.')} />
           )
         }
       </Async>
 
       <PlaceSheet visible={picking} onClose={() => setPicking(false)} current={place} onPick={pick} />
+      <SymptomSheet
+        visible={symptoms}
+        onClose={() => setSymptoms(false)}
+        onPick={(search) => {
+          setSymptoms(false);
+          setOnlyFav(false);
+          setCategory(null);
+          setServiceId(null);
+          setQuery(search);
+        }}
+      />
     </Screen>
   );
 }
@@ -243,6 +279,8 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
   const t = useTheme();
   const { api } = useApp();
   const [expanded, setExpanded] = useState(false);
+  const fav = favKey(place.clinic.id, doctor.id);
+  const isFav = useFavorites().has(fav);
 
   const data = useLoad<{ service: Service | undefined; slots: Slots | null }>(
     async () => {
@@ -268,7 +306,16 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
 
   return (
     <Card padding={14}>
-      <Pressable onPress={openDoctor} style={{ flexDirection: 'row', gap: 12 }}>
+      <Pressable
+        onPress={() => toggleFavorite(fav)}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel={isFav ? tr('Убрать из избранных') : tr('В избранные')}
+        style={{ position: 'absolute', top: 12, right: 12, zIndex: 2 }}
+      >
+        <Icon name={isFav ? 'heart' : 'heart-outline'} size={22} color={isFav ? t.c.coral : t.c.mist} />
+      </Pressable>
+      <Pressable onPress={openDoctor} style={{ flexDirection: 'row', gap: 12, paddingRight: 24 }}>
         <Avatar name={doctor.name} photo={doctor.photo} size={72} radius={22} />
         <View style={{ flex: 1, gap: 2 }}>
           <Txt v="bodyStrong" lines={2} style={{ fontSize: 16 }}>
@@ -374,5 +421,69 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
         </Pressable>
       )}
     </Card>
+  );
+}
+
+type TriageAnswer = { urgent: string | null; matches: { specialty: string; search: string; because: string[] }[] };
+
+/** «Что беспокоит?»: the gateway matches the words with specialties; a hint, not a diagnosis. */
+function SymptomSheet({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (search: string) => void }) {
+  const t = useTheme();
+  const { api } = useApp();
+  const [text, setText] = useState('');
+  const [answer, setAnswer] = useState<TriageAnswer | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const ask = async () => {
+    if (text.trim().length < 3) return;
+    setBusy(true);
+    try {
+      setAnswer(await api.post<TriageAnswer>('/triage', { text: text.trim() }));
+    } catch {
+      setAnswer(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet visible={visible} onClose={onClose} title={tr('Что беспокоит?')}>
+      <Field
+        value={text}
+        onChangeText={(s) => {
+          setText(s);
+          setAnswer(null);
+        }}
+        multiline
+        placeholder={tr('Например: третий день температура и кашель')}
+        accessibilityLabel={tr('Что беспокоит')}
+      />
+      <Button title={tr('Подобрать врача')} onPress={ask} loading={busy} style={{ marginTop: 12 }} />
+      {answer?.urgent ? (
+        <Card tone="coral" padding={14} style={{ marginTop: 12 }}>
+          <Txt v="bodyStrong" color={t.c.coralInk}>
+            {tr(answer.urgent)}
+          </Txt>
+        </Card>
+      ) : null}
+      {answer?.matches.length ? (
+        <View style={{ marginTop: 12, gap: 8 }}>
+          {answer.matches.map((m) => (
+            <Card key={m.specialty} padding={14} onPress={() => onPick(m.search)}>
+              <Row gap={12}>
+                <View style={{ flex: 1 }}>
+                  <Txt v="bodyStrong">{tr(m.specialty)}</Txt>
+                  <Txt v="small">{m.because.length ? tr('Потому что: {0}', m.because.join(', ')) : tr('Начните с терапевта: он посмотрит и направит дальше')}</Txt>
+                </View>
+                <Icon name="chevron-forward" size={18} color={t.c.mist} />
+              </Row>
+            </Card>
+          ))}
+          <Txt v="small" style={{ marginTop: 4 }}>
+            {tr('Это подсказка по словам, а не диагноз. Диагноз ставит врач.')}
+          </Txt>
+        </View>
+      ) : null}
+    </Sheet>
   );
 }

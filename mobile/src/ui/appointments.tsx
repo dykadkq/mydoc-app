@@ -10,6 +10,7 @@ import { addVisitToCalendar } from '@/lib/calendar';
 import { addDays, dayMonth, longDate, money, relativeDay, shortFio, untilText } from '@/lib/format';
 import { useApp } from '@/state/app';
 import { ask, Avatar, Badge, Button, Card, Divider, Icon, ListRow, Row, Sheet, statusTone, Txt, useToast } from '@/ui/kit';
+import { TransferOptions } from './transfer';
 import { useTheme } from '@/ui/theme';
 
 export function AppointmentCard({ a, onPress, nearest }: { a: Appointment; onPress?: () => void; nearest?: boolean }) {
@@ -30,7 +31,7 @@ export function AppointmentCard({ a, onPress, nearest }: { a: Appointment; onPre
           </Txt>
           {a.patient ? (
             <Txt v="small" color={t.c.coralInk}>
-              {tr('Для ребёнка: {0}', a.patient.fio)}
+              {(a.patient.age ?? 99) < 18 ? tr('Для ребёнка: {0}', a.patient.fio) : tr('Запись для: {0}', a.patient.fio)}
             </Txt>
           ) : null}
         </View>
@@ -60,9 +61,9 @@ function OutageNote({ o, compact }: { o: NonNullable<Appointment['outage']>; com
               {o.reason}
             </Txt>
           ) : null}
-          <Txt v="small" color={t.c.coralInk} style={{ marginTop: 2 }}>
-            {tr('Перенесите запись на другой день или отмените её')}
-          </Txt>
+          {compact ? <Txt v="small" color={t.c.coralInk} style={{ marginTop: 2 }}>
+            {tr('Откройте варианты переноса или свяжитесь с клиникой')}
+          </Txt> : null}
         </View>
       </Row>
     </Card>
@@ -94,6 +95,7 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
   if (!shown) return null;
 
   const go = (href: Parameters<typeof router.push>[0]) => {
+    if (busy) return;
     onClose();
     router.push(href);
   };
@@ -116,7 +118,7 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
   };
 
   return (
-    <Sheet visible={!!a} onClose={onClose}>
+    <Sheet visible={!!a} onClose={() => { if (!busy) onClose(); }}>
       <Row gap={12}>
         <Avatar name={shown.doctorName} photo={shown.doctorPhoto} size={56} radius={18} />
         <View style={{ flex: 1 }}>
@@ -151,6 +153,10 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
           <Badge label={tr(shown.statusLabel)} tone={statusTone(shown.status)} />
         </Row>
       </View>
+      {a?.outage && a.canChange && !a.isPast ? (
+        <TransferOptions key={a.clinicId + ':' + a.id} visit={a} busy={busy} setBusy={setBusy}
+          done={() => { onClose(); onChanged(); }} />
+      ) : null}
       <Divider />
       {!shown.isPast && shown.status !== 'cancelled' ? (
         <>
@@ -178,11 +184,14 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
             subtitle={tr('Вопрос до приёма или после него')}
             onPress={() => go({ pathname: '/chat', params: { clinicId: shown.clinicId, doctorId: String(shown.doctorId) } })}
           />
+          {shown.outage?.phone ? (
+            <ListRow icon="call-outline" title={tr('Позвонить в клинику')} subtitle={shown.outage.phone} onPress={() => Linking.openURL(`tel:${shown.outage?.phone?.replace(/[^\d+]/g, '')}`)} />
+          ) : null}
           {shown.canChange ? (
             <>
               <ListRow
                 icon="swap-horizontal"
-                title={tr('Перенести')}
+                title={shown.outage ? tr('Выбрать дату вручную') : tr('Перенести')}
                 subtitle={tr('Выбрать другое время у этого врача')}
                 onPress={() =>
                   go({
@@ -199,9 +208,6 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
                   })
                 }
               />
-              {shown.outage?.phone ? (
-                <ListRow icon="call-outline" title={tr('Позвонить в клинику')} subtitle={shown.outage.phone} onPress={() => Linking.openURL(`tel:${shown.outage?.phone?.replace(/[^\d+]/g, '')}`)} />
-              ) : null}
               <Button title={tr('Отменить запись')} variant="danger" onPress={cancel} loading={busy} style={{ marginTop: 12 }} />
             </>
           ) : (

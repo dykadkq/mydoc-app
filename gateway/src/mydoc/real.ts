@@ -215,13 +215,14 @@ export class RealMyDoc implements MyDocApi {
     return fresh ? load() : this.shared(this.url(path, q), TTL[path] ?? 30, load);
   }
 
-  private one<T>(path: string, q: Query): Promise<T> {
+  private one<T>(path: string, q: Query, fresh = false): Promise<T> {
     const url = this.url(path, q);
-    return this.shared(url, TTL[path] ?? 30, async () => {
+    const load = async () => {
       const { status, env } = await this.getWithRetry(url);
       if (status >= 400 || env.IsSuccess === false) this.fail(status, env);
       return env.Data as T;
-    });
+    };
+    return fresh ? load() : this.shared(url, TTL[path] ?? 30, load);
   }
 
   private async getWithRetry(url: string): Promise<{ status: number; env: Envelope }> {
@@ -276,8 +277,8 @@ export class RealMyDoc implements MyDocApi {
   bookingStaff(q: { branch_id: number; service_ids?: string }) {
     return this.list<RawStaff>('/bookingstaff', q);
   }
-  availability(q: { branch_id: number; service_ids: string; staff_id: number; datetime?: string }) {
-    return this.one<RawAvailability>('/bookingavailability', q);
+  availability(q: { branch_id: number; service_ids: string; staff_id: number; datetime?: string }, fresh = false) {
+    return this.one<RawAvailability>('/bookingavailability', q, fresh);
   }
   createAppointment(body: CreateAppointmentBody) {
     return this.write<RawCreatedAppointment>('POST', '/appointments', body);
@@ -303,7 +304,7 @@ export class RealMyDoc implements MyDocApi {
     const { branch_id, ...rest } = q;
     return this.list<RawUser>('/users', { ...rest, ...(branch_id === undefined ? {} : { branche_id: branch_id }), limit: 200 });
   }
-  async worktime(q: { branch_id?: number; user_id?: number; day?: number }) {
+  async worktime(q: { branch_id?: number; doc_id?: number; day?: number }) {
     const rows = await this.list<RawWorktime>('/worktime', { ...q, limit: 100 });
     return rows.map((w) => withAbsoluteTimes(w, w.day, ['time_from', 'time_to']));
   }

@@ -150,7 +150,26 @@ export type WaitEntry = {
   times: string[];
 };
 
-export type Child = { clinicId: string; clinicName: string; id: number; name: string; age: number | null; access: 'none' | 'pending' | 'confirmed' | 'rejected' };
+export type Relation = 'child' | 'parent' | 'spouse' | 'grandparent' | 'other';
+
+/**
+ * Someone in the patient's family: a child found by the patient's phone (`kind: 'phone'`) or a relative added by IIN
+ * (`kind: 'added'`, `memberId` set). `code`: waiting for the relative's WhatsApp consent code.
+ */
+export type Child = {
+  clinicId: string;
+  clinicName: string;
+  id: number;
+  name: string;
+  age: number | null;
+  access: 'none' | 'pending' | 'code' | 'confirmed' | 'rejected';
+  kind?: 'phone' | 'added';
+  relation?: Relation;
+  memberId?: number | null;
+};
+
+/** Before adding by IIN: initials, age and how the consent will be asked. */
+export type FamilyLookup = { name: string; age: number | null; minor: boolean; clinics: string[]; phone: string | null; consent: 'code' | 'own_phone' | 'clinic' };
 
 /** `demo`: a fictional post of a demo clinic; it cannot be deleted. */
 export type NewsItem = { id: string; clinicId: string; clinicName: string; title: string; body: string; date: string; demo?: boolean };

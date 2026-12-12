@@ -55,7 +55,7 @@ test('Две клиники → предупреждение → свободн�
     assert.equal(r.status, 409);
     assert.equal(r.body.error.code, 'booking_overlap');
     assert.deepEqual(r.body.error.details, {
-      reason: 'patient', clinicName: 'Демо-клиника «Самал»', from: '11:00', to: '11:20',
+      reason: 'patient', clinicName: 'Клиника «Самал»', from: '11:00', to: '11:20',
       alternatives: [{ date, time: '12:55' }, { date, time: '13:40' }],
     });
   }

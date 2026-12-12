@@ -1,5 +1,5 @@
 /**
- * Equipment outages. The ultrasound machine breaks: the manager marks it broken in a branch for some days, every
+ * Equipment outages. A doctor or manager marks a machine broken in a branch for some days, every
  * patient booked on its services in that window gets a WhatsApp message and a banner on the visit with buttons to
  * move or cancel it, and new bookings on those services and days are refused until the machine is back.
  *
@@ -13,7 +13,7 @@ export type OutageRow = {
   id?: number;
   clinic_id: string;
   branch_id: number;
-  /** What broke, as the manager named it: «Аппарат УЗИ». */
+  /** What broke, as the reporter named it: «Аппарат УЗИ». */
   equipment: string;
   service_ids: number[];
   /** Inclusive local dates, YYYY-MM-DD. */
@@ -91,7 +91,7 @@ export class SupabaseOutages implements OutageStore {
     const ids = clinicIds.map((id) => `"${id.replace(/"/g, '')}"`).join(',');
     return (await this.db.call(
       'GET',
-      `/outages?clinic_id=in.(${encodeURIComponent(ids)})&resolved_at=is.null&date_to=gte.${today}&order=id.desc&limit=50&select=*`,
+      `/outages?clinic_id=in.(${encodeURIComponent(ids)})&resolved_at=is.null&date_to=gte.${today}&order=id.desc&select=*`,
     )) as OutageRow[];
   }
   async byClinic(clinicId: string, limit = 30) {

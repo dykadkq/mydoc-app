@@ -48,7 +48,7 @@ export default function Welcome() {
       const m = meta ?? (await loadMeta());
       const account = m?.demo ? m.demoAccounts.find((a) => a.role === role) : undefined;
       if (!account) {
-        toast(tr('Тестовые входы сейчас выключены. Войдите по своему номеру.'), { error: true });
+        toast(tr('Быстрый вход сейчас выключен. Войдите по своему номеру.'), { error: true });
         setStaff(false);
         router.push('/login');
         return;
@@ -133,10 +133,13 @@ export default function Welcome() {
           </FadeIn>
           <FadeIn delay={350}>
             <Txt v="caption" center>
-              {tr('Без регистрации и пароля. Свои записи и заключения подключите потом в профиле.')}
+              {tr('Без регистрации: клиники, врачи и свободное время. Чтобы записаться, зарегистрируйтесь по номеру.')}
             </Txt>
           </FadeIn>
           <FadeIn delay={400}>
+            <Button title={tr('Зарегистрироваться по номеру')} variant="ghost" size="md" icon="logo-whatsapp" disabled={busy !== null} onPress={() => router.push('/login?via=code')} />
+          </FadeIn>
+          <FadeIn delay={420}>
             <Button title={tr('Войти как врач или руководитель')} variant="ghost" size="md" icon="medkit-outline" disabled={busy !== null} onPress={() => setStaff(true)} />
           </FadeIn>
           <FadeIn delay={450}>
@@ -159,7 +162,7 @@ export default function Welcome() {
 
       <Sheet visible={staff} onClose={() => setStaff(false)} title={tr('Для сотрудников клиники')}>
         <Txt v="caption" style={{ marginBottom: 14 }}>
-          {tr('Тестовый вход откроет вымышленную клинику. Свой аккаунт: почта или номер телефона.')}
+          {tr('Выберите роль, чтобы войти сразу. Свой аккаунт: почта или номер телефона.')}
         </Txt>
         <View style={{ gap: 10 }}>
           {STAFF.map((r, i) => (

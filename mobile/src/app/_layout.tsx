@@ -59,6 +59,7 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
         {/* Someone in with a test account signs in to their own from Profile, on top of the app. */}
         <Stack.Protected guard={!session || !!session.guest}>
           <Stack.Screen name="login" />
+          <Stack.Screen name="register" />
         </Stack.Protected>
 
         {/* A guest walks the patient's app too: the screens themselves ask to sign in where records would be. */}
@@ -79,6 +80,7 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
         <Stack.Protected guard={role === 'doctor'}>
           <Stack.Screen name="doctor" />
           <Stack.Screen name="patient-card" />
+          <Stack.Screen name="doctor-search" />
           <Stack.Screen name="protocol" />
         </Stack.Protected>
 
@@ -88,6 +90,9 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
           <Stack.Screen name="audit" />
           <Stack.Screen name="news" />
           <Stack.Screen name="guardians" />
+        </Stack.Protected>
+
+        <Stack.Protected guard={role === 'doctor' || role === 'manager'}>
           <Stack.Screen name="outages" />
         </Stack.Protected>
 

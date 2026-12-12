@@ -12,7 +12,14 @@ export { startTimes } from './booking.ts';
 import { MyDocError } from './mydoc/api.ts';
 import type { ProtocolRow, ProtocolStore } from './protocols.ts';
 import type { Structurer } from './dictation.ts';
+import { alternatives, changed, confirmServices, incidents, outageHits, replaceBranch, servicesOf } from './alternatives.ts';
+import type { Choice } from './alternatives.ts';
+import { exposure, outageImpact, visitValue } from './outage-impact.ts';
 import { EQUIPMENT } from './outages.ts';
+import { cleanFio, validIin } from './profiles.ts';
+import { RELATIONS } from './family.ts';
+import type { FamilyRow, FamilyStore, Relation } from './family.ts';
+import type { ProfileRow, ProfileStore } from './profiles.ts';
 import { documentsFor, labsFor } from './stubs.ts';
 import type { OutageRow, OutageStore } from './outages.ts';
 import { HttpError } from './http.ts';
@@ -81,6 +88,10 @@ export type Deps = {
   dictation: Structurer;
   /** Broken equipment per branch: patients booked on it are told, new bookings on it are refused. */
   outages: OutageStore;
+  /** Self-registered patients without a card anywhere yet: who they are, for their first booking. */
+  profiles: ProfileStore;
+  /** Family mode: relatives added by IIN, with their consent (family.ts). */
+  family: FamilyStore;
   sender: MessageSender;
   secret: string;
   demo: boolean;
@@ -101,6 +112,7 @@ const STATUS: Record<number, [string, string]> = {
 
 type Booking = { branchId: number; serviceId: number; doctorId: number; date: string; time: string; patientId?: number; travelMin?: number };
 type Move = { date: string; time: string; doctorId?: number; travelMin?: number };
+type OutageInput = { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string };
 const MAX_LOGIN_FAILS = 5;
 const LOCK_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -158,6 +170,14 @@ export type VisitDto = {
 const KEPT_ID_BASE = 2_000_000_000;
 
 const DICTATION_MAX = 6000;
+/** A verified phone has this long to fill in the registration form. */
+const REGISTER_TICKET_SEC = 15 * 60;
+/** WhatsApp codes per phone per hour, on top of one a minute: registration sends to numbers nobody knows yet. */
+const CODES_PER_HOUR = 5;
+/** IIN lookups per patient per hour: enough for a family, too few to go through IINs. */
+const FAMILY_LOOKUPS_PER_HOUR = 10;
+/** A relative has this long to pass on the consent code. */
+const FAMILY_CODE_MS = 30 * 60_000;
 const DICTATION_PER_HOUR = 40;
 
 function keptToSeeing(r: ProtocolRow): RawSeeing {
@@ -268,11 +288,6 @@ function ruDayMonth(date: string): string {
 }
 
 /** "Петрова О. Н." */
-/** Does an open outage cover this visit: same clinic and branch, one of its services, a day inside the window. */
-function outageHits(o: OutageRow, clinicId: string, branchId: number, serviceIds: number[], date: string): boolean {
-  return o.clinic_id === clinicId && o.branch_id === branchId && date >= o.date_from && date <= o.date_to && serviceIds.some((id) => o.service_ids.includes(id));
-}
-
 function shortFio(fio: string): string {
   const [last, ...rest] = fio.trim().split(/\s+/);
   return [last, ...rest.map((x) => `${x[0]}.`)].join(' ');
@@ -481,6 +496,36 @@ export class Gateway {
    */
   private async childrenOf(s: Session, lookup = false): Promise<{ c: ClinicRuntime; p: RawPatient }[]> {
     if (s.role !== 'patient') return [];
+    const out = await this.phoneChildren(s, lookup);
+    // Relatives added in the family mode, wherever their consent (or the clinic's confirmation) opened them.
+    for (const m of await this.familyCards(s, true)) if (!out.some((k) => k.c.id === m.c.id && k.p.id === m.p.id)) out.push({ c: m.c, p: m.p });
+    return out;
+  }
+
+  /** The cards of everyone in the patient's family mode, with whether each one is open to the patient. */
+  private async familyCards(s: Session, onlyOpen: boolean): Promise<{ c: ClinicRuntime; p: RawPatient; row: FamilyRow; open: boolean }[]> {
+    if (s.role !== 'patient') return [];
+    const rows = await this.deps.family.byOwner(s.phone).catch((e) => {
+      console.error('family unavailable', e);
+      return [] as FamilyRow[];
+    });
+    const out: { c: ClinicRuntime; p: RawPatient; row: FamilyRow; open: boolean }[] = [];
+    for (const row of rows) {
+      for (const card of row.cards) {
+        const c = this.deps.clinics.find((x) => x.id === card.clinic_id);
+        if (!c) continue;
+        let open = row.status === 'confirmed';
+        if (row.status === 'clinic') open = (await this.deps.guardians.get(c.id, card.patient_id, s.phone))?.status === 'confirmed';
+        if (onlyOpen && !open) continue;
+        // The card as the family row copied it: no MyDoc call per relative.
+        const p: RawPatient = { id: card.patient_id, branch_id: 0, fio: row.member_name, dob: row.birth_date, sex: row.sex, phone: row.member_phone, iin: row.member_iin };
+        out.push({ c, p, row, open });
+      }
+    }
+    return out;
+  }
+
+  private async phoneChildren(s: Session, lookup: boolean): Promise<{ c: ClinicRuntime; p: RawPatient }[]> {
     const out: { c: ClinicRuntime; p: RawPatient }[] = [];
     if (s.kids === undefined) {
       if (!lookup) return out;
@@ -631,7 +676,12 @@ export class Gateway {
 
   private async patientSession(phone: string, how: 'password' | 'code') {
     const family = await this.findFamily(phone);
-    if (!family.self.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
+    if (!family.self.size) {
+      // Registered in the app but not yet seen by a clinic: the first booking opens the card.
+      const profile = await this.deps.profiles.get(phone);
+      if (profile) return this.issue('patient', phone, profile.fio, {}, how, this.kidIds(family.kids));
+      throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
+    }
     return this.issue('patient', phone, [...family.self.values()][0].fio, this.linksOf(family.self), how, this.kidIds(family.kids));
   }
 
@@ -660,7 +710,10 @@ export class Gateway {
     throw new HttpError(401, 'Неверный логин или пароль.', 'bad_credentials');
   }
 
-  /** A one-time code in WhatsApp for any role. The answer is the same for unknown logins. */
+  /**
+   * A one-time code in WhatsApp for any role. A phone number gets it even when nobody knows it yet: that is how a new
+   * patient registers. An unknown e-mail gets the same answer and no code.
+   */
   async requestCode(rawLogin: unknown) {
     const l = this.parseLogin(rawLogin);
     const staff = await this.staffByLogin(l);
@@ -668,13 +721,22 @@ export class Gateway {
     const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
     if (!phone) return answer;
     await this.throttleSend(`otp:${phone}`);
-    if (!staff.length && !(await this.findPatientCards(phone)).size) return answer;
+    await this.hourlyCodes(phone);
+    const known = staff.length > 0 || (await this.findPatientCards(phone)).size > 0 || !!(await this.deps.profiles.get(phone));
     const code = randomDigits(6);
     await this.deps.store.putOtp({ phone, code_hash: await sha256Hex(`${phone}:${code}:${this.deps.secret}`), expires_at: this.now + CODE_TTL_MS, attempts: 0 });
-    const delivered = await this.deps.sender.send(phone, `MyDoc: код для входа — ${code}. Действует 5 минут.`);
+    const delivered = await this.deps.sender.send(phone, `MyDoc: код для ${known ? 'входа' : 'регистрации'} — ${code}. Действует 5 минут. Никому его не сообщайте.`);
     if (this.deps.demo && !delivered) answer.demoCode = code;
     else if (!delivered) throw new HttpError(503, 'Не удалось отправить код в WhatsApp. Попробуйте позже.', 'delivery_failed');
     return answer;
+  }
+
+  private async hourlyCodes(phone: string) {
+    const k = await this.limitKey(`otp-hour:${phone}`);
+    const f = await this.deps.limits.get(k);
+    const w = f && f.until > this.now ? f : { count: 0, until: this.now + 3_600_000 };
+    if (w.count >= CODES_PER_HOUR) throw new HttpError(429, `Слишком много кодов на этот номер. Попробуйте через ${Math.ceil((w.until - this.now) / 60000)} мин.`, 'locked');
+    await this.deps.limits.put(k, { count: w.count + 1, until: w.until });
   }
 
   /** Checks a WhatsApp code; five wrong tries burn it. */
@@ -701,7 +763,31 @@ export class Gateway {
     if (!phone) throw new HttpError(401, 'Код истёк. Запросите новый.', 'code_expired');
     await this.checkCode(phone, rawCode);
     const withAccess = staff.find((a) => Object.keys(a.links).length);
-    return withAccess ? this.staffSession(withAccess, 'code') : this.patientSession(phone, 'code');
+    if (withAccess) return this.staffSession(withAccess, 'code');
+    if ((await this.findPatientCards(phone)).size || (await this.deps.profiles.get(phone))) return this.patientSession(phone, 'code');
+    // A phone nobody knows, now proven: the app asks who the person is and calls /auth/register with this ticket.
+    const claim: { kind: string; phone: string; exp: number } = { kind: 'register', phone, exp: Math.floor(this.now / 1000) + REGISTER_TICKET_SEC };
+    const ticket = await signToken(claim, this.deps.secret);
+    return { register: true as const, ticket, phone: maskPhone(phone) };
+  }
+
+  /** Finishes a registration: the proven phone (ticket) plus who the person is. Answers with a patient session. */
+  async register(input: { ticket: unknown; fio: unknown; birthDate: unknown; sex: unknown; iin: unknown; consent: unknown }) {
+    const t = await verifyToken<{ kind: string; phone: string; exp: number }>(String(input.ticket ?? ''), this.deps.secret, this.now);
+    if (!t || t.kind !== 'register' || !t.phone) throw new HttpError(401, 'Подтверждение номера устарело. Запросите код ещё раз.', 'code_expired');
+    const fio = cleanFio(input.fio);
+    if (!fio) throw new HttpError(422, 'Укажите фамилию, имя и, если есть, отчество буквами.', 'validation');
+    const birthDate = String(input.birthDate ?? '');
+    const today = todayLocal(this.now);
+    if (!isDate(birthDate) || birthDate > today || birthDate < '1900-01-01') throw new HttpError(422, 'Дата рождения в формате ДД.ММ.ГГГГ.', 'validation');
+    if (input.sex !== 'male' && input.sex !== 'female') throw new HttpError(422, 'Укажите пол: в медицинской карте он обязателен.', 'validation');
+    const iin = String(input.iin ?? '').replace(/\D/g, '');
+    if (iin && !validIin(iin, birthDate)) throw new HttpError(422, 'ИИН не сходится с датой рождения или набран с ошибкой.', 'validation');
+    if (input.consent !== true) throw new HttpError(422, 'Нужно согласие с политикой конфиденциальности.', 'validation');
+    const row: ProfileRow = { phone: t.phone, fio, birth_date: birthDate, sex: input.sex === 'male' ? 1 : 0, iin: iin || null, consent_at: new Date(this.now).toISOString() };
+    await this.deps.profiles.put(row);
+    await this.audit({ role: 'patient', phone: t.phone, name: fio }, 'registered', null, null, { withIin: !!iin });
+    return this.patientSession(t.phone, 'code');
   }
 
   // ============ auth: clinic owner ============
@@ -776,6 +862,10 @@ export class Gateway {
     return { branches, services, staff, photos };
   }
 
+  private canChange(j: RawJournal) {
+    return j.rec_status === 1 && [1, 4, 5].includes(j.status) && j.timefrom * 1000 - this.now > this.deps.cancelMinHours * 3600 * 1000;
+  }
+
   private toAppointment(c: ClinicRuntime, j: RawJournal, d: Dict, patient?: RawPatient): AppointmentDto {
     const active = j.rec_status === 1;
     const isPast = j.timeto * 1000 < this.now;
@@ -785,7 +875,7 @@ export class Gateway {
     const services = j.details
       .filter((x) => x.detail_status !== 0)
       .map((x) => ({ id: x.service_id, name: d.services.get(x.service_id)?.name ?? `Услуга №${x.service_id}`, price: Number(x.cost) || 0 }));
-    const canChange = active && !isPast && [1, 4, 5].includes(j.status) && j.timefrom * 1000 - this.now > this.deps.cancelMinHours * 3600 * 1000;
+    const canChange = this.canChange(j);
     const today = todayLocal(this.now);
     return {
       id: j.id,
@@ -893,28 +983,34 @@ export class Gateway {
   async slots(clinicId: string, branchId: number, serviceId: number, doctorId: number, date?: string) {
     if (date && !isDate(date)) throw new HttpError(400, 'Дата в формате ГГГГ-ММ-ДД.', 'validation');
     const c = this.clinic(clinicId);
-    const r = await c.api.availability({ branch_id: branchId, service_ids: String(serviceId), staff_id: doctorId, datetime: date });
+    const today = todayLocal(this.now);
+    const availability = (datetime?: string) => c.api.availability({ branch_id: branchId, service_ids: String(serviceId), staff_id: doctorId, datetime });
+    const [first, outages] = await Promise.all([availability(date), this.deps.outages.active([clinicId], today)]);
+    const open = (day: string) => day >= today && !outages.some((o) => outageHits(o, clinicId, branchId, [serviceId], day));
+    const availableDates = first.available_dates.filter(open);
+    // For “nearest”, skip the repair window. An explicitly chosen day must never silently change.
+    const r = !date && first.date && !open(first.date) && availableDates.length ? await availability(availableDates[0]) : first;
     let duration = r.min_duration ?? 0;
     if (!duration) {
       const svc = (await c.api.services({ branch_id: branchId, id: serviceId }))[0];
       duration = (svc?.duration ?? 30) * 60;
     }
-    const today = todayLocal(this.now);
+    const day = r.date && open(r.date) ? r.date : null;
     const minStart = r.date === today ? nowLocalSec(this.now) + 15 * 60 : 0;
-    const times = r.date && r.date >= today ? startTimes(r.slots, duration, minStart) : [];
+    const times = day ? startTimes(r.slots, duration, minStart) : [];
     // No time on a day the doctor still works = booked out: the app offers the waiting list there.
     let full = false;
-    if (!times.length && r.date && r.date >= today) {
+    if (!times.length && day) {
       const nowTs = Math.floor(this.now / 1000);
-      const shifts = await c.api.worktime({ user_id: doctorId, day: localDayStartTs(r.date), branch_id: branchId }).catch(() => []);
-      full = shifts.some((w) => (w.user_id === doctorId || w.doc_id === doctorId) && w.time_to > nowTs + 15 * 60);
+      const shifts = await c.api.worktime({ doc_id: doctorId, day: localDayStartTs(day), branch_id: branchId }).catch(() => []);
+      full = shifts.some((w) => (w.doc_id || w.user_id) === doctorId && w.time_to > nowTs + 15 * 60);
     }
     return {
-      date: r.date,
+      date: day ?? date ?? null,
       durationMin: Math.round(duration / 60),
       times,
       full,
-      availableDates: r.available_dates.filter((d) => d >= today),
+      availableDates,
     };
   }
 
@@ -927,9 +1023,9 @@ export class Gateway {
     return this.deps.doctorLinks.find((links) => links[clinicId] === doctorId) ?? { [clinicId]: doctorId };
   }
 
-  private withBookingLock<T>(s: Session, clinicId: string, doctorId: number, write: () => Promise<T>) {
+  private withBookingLock<T>(s: Session, clinicId: string, doctorId: number, write: () => Promise<T>, extra: string[] = []) {
     const ids = Object.entries(this.linkedDoctors(clinicId, doctorId)).map(([id, doc]) => `doctor:${id}:${doc}`);
-    return this.deps.bookingLocks.run([`patient:${s.phone}:${this.deps.secret}`, ...ids], write);
+    return this.deps.bookingLocks.run([`patient:${s.phone}:${this.deps.secret}`, ...ids, ...new Set(extra)], write);
   }
 
   /** A preview is read-only. Always repeat the check under the write lock, bypassing journal caches. */
@@ -938,11 +1034,19 @@ export class Gateway {
     if (!isDate(date) || !isTime(time) || ![0, 15, 30].includes(travelMin ?? 0)) {
       throw new HttpError(400, 'Неверная дата или время.', 'validation');
     }
-    const outages = await this.deps.outages.active([clinic.id], todayLocal(this.now)).catch(() => [] as OutageRow[]);
-    const broken = outages.find((o) => outageHits(o, clinic.id, proposal.branchId, proposal.serviceIds, date));
+    const outages = await this.deps.outages.active([clinic.id], todayLocal(this.now));
+    const outageOn = (day: string) => outages.find((o) => outageHits(o, clinic.id, proposal.branchId, proposal.serviceIds, day));
+    const broken = outageOn(date);
     if (broken) {
       throw new HttpError(409, `${broken.equipment} в этом филиале не работает до ${toRuDate(broken.date_to)} включительно. Выберите другой день или филиал.`, 'outage');
     }
+    const { patients, child, card } = await this.bookingPeople(s, proposal, patientId, fresh);
+    await checkBooking(proposal, this.deps.clinics, patients, this.linkedDoctors(clinic.id, doctorId), this.now, fresh, (day) => !outageOn(day));
+    return { patientId: patients[clinic.id], child, card, outages };
+  }
+
+  private async bookingPeople(s: Session, proposal: Proposal, patientId: number | undefined, fresh: boolean) {
+    const { clinic } = proposal;
     let patients = s.links;
     let child: RawPatient | undefined;
     let card: RawPatient | undefined;
@@ -962,11 +1066,15 @@ export class Gateway {
       if (patients[clinic.id] === undefined) {
         const sources = await this.findFamily(s.phone, Object.keys(s.links));
         card = [...sources.self.values()][0];
+        if (!card) {
+          // Registered in the app with no card anywhere: the profile becomes the card in this clinic.
+          const p = await this.deps.profiles.get(s.phone);
+          if (p) card = { id: 0, branch_id: proposal.branchId, fio: p.fio, dob: p.birth_date, sex: p.sex, phone: s.phone, iin: p.iin };
+        }
         if (!card) throw new HttpError(403, 'Карточка пациента не найдена.', 'no_card');
       }
     }
-    await checkBooking(proposal, this.deps.clinics, patients, this.linkedDoctors(clinic.id, doctorId), this.now, fresh);
-    return { patientId: patients[clinic.id], child, card };
+    return { patients, child, card };
   }
 
   private newSlot(clinicId: string, b: Booking): Proposal {
@@ -1182,14 +1290,19 @@ export class Gateway {
   }
 
   async cancelByPatient(s: Session, clinicId: string, id: number) {
-    const { c, j } = await this.ownAppointment(s, clinicId, id);
-    const d = await this.dict(c, [j.branch_id]);
-    if (!this.toAppointment(c, j, d).canChange) {
+    this.patientOnly(s);
+    return this.deps.bookingLocks.run([`visit:${clinicId}:${id}`], () => this.cancelOwned(s, clinicId, id));
+  }
+
+  private async cancelOwned(s: Session, clinicId: string, id: number) {
+    const { c, j } = await this.ownAppointment(s, clinicId, id, true);
+    if (!this.canChange(j)) {
       throw new HttpError(409, `Отменить запись можно не позднее чем за ${this.deps.cancelMinHours} ч до приёма. Позвоните в клинику.`, 'too_late');
     }
     await c.api.cancelAppointment(id, { branch_id: j.branch_id, comment: 'Отменено пациентом в мобильном приложении' });
     await this.audit(s, 'appointment_cancelled', clinicId, j.patient_id, { appointmentId: id });
-    const waitlistNotified = await this.notifyWaitlist(c, j, s.phone);
+    const closed = await this.deps.outages.active([c.id], todayLocal(this.now)).then((rows) => incidents(c, j, rows).length > 0).catch(() => true);
+    const waitlistNotified = closed ? 0 : await this.notifyWaitlist(c, j, s.phone);
     return { id, status: 'cancelled', waitlistNotified };
   }
 
@@ -1197,7 +1310,7 @@ export class Gateway {
     if (!isDate(b.date) || !isTime(b.time)) throw new HttpError(400, 'Неверная дата или время.', 'validation');
     this.patientOnly(s);
     const doctorId = b.doctorId ?? (await this.ownAppointment(s, clinicId, id)).j.master_id;
-    return this.withBookingLock(s, clinicId, doctorId, () => this.moveBooking(s, clinicId, id, { ...b, doctorId }));
+    return this.withBookingLock(s, clinicId, doctorId, () => this.moveBooking(s, clinicId, id, { ...b, doctorId }), [`visit:${clinicId}:${id}`]);
   }
 
   private async moveBooking(s: Session, clinicId: string, id: number, b: Move) {
@@ -1207,19 +1320,74 @@ export class Gateway {
       throw new HttpError(409, `Перенести запись можно не позднее чем за ${this.deps.cancelMinHours} ч до приёма.`, 'too_late');
     }
     const proposal = this.movedSlot(c, j, b);
-    await this.validateSlot(s, proposal, j.patient_id, true);
-    await c.api.moveAppointment(id, {
+    const { outages } = await this.validateSlot(s, proposal, j.patient_id, true);
+    const result = await c.api.moveAppointment(id, {
       day: b.date,
       time_from: b.time,
       master_id: proposal.doctorId,
       service_ids: proposal.serviceIds.join(','),
     });
-    const [moved] = await c.api.journal({ id });
-    this.chats.forget(clinicId, j.patient_id);
-    await this.audit(s, 'appointment_moved', clinicId, j.patient_id, { appointmentId: id, date: b.date, time: b.time });
-    await this.notifyWaitlist(c, j, s.phone);
-    await this.dropWaits(s.phone, clinicId, b.doctorId ?? j.master_id, b.date);
+    const [moved] = await c.api.journal({ id }, true);
+    await this.recordMove(s, c, j, proposal, outages, id, moved ? visitValue(moved) : result.total_cost);
     return this.toAppointment(c, moved ?? j, d);
+  }
+
+  private async recordMove(s: Session, c: ClinicRuntime, j: RawJournal, target: Proposal, outages: OutageRow[], replacementId: number, amount: number | null) {
+    const outageIds = incidents(c, j, outages);
+    this.chats.forget(c.id, j.patient_id);
+    await this.audit(s, 'appointment_moved', c.id, j.patient_id, {
+      appointmentId: j.id, replacementId, date: target.date, time: target.time, outageIds, amount,
+    });
+    if (!outageIds.length) await this.notifyWaitlist(c, j, s.phone);
+    await this.dropWaits(s.phone, c.id, target.doctorId, target.date);
+  }
+
+  private async interruptedVisit(s: Session, clinicId: string, id: number) {
+    const { c, j } = await this.ownAppointment(s, clinicId, id, true);
+    if (!this.canChange(j)) throw new HttpError(409, 'Перенос недоступен. Свяжитесь с клиникой.', 'too_late');
+    const outages = await this.deps.outages.active([clinicId], todayLocal(this.now));
+    const affected = incidents(c, j, outages);
+    if (!affected.length) throw changed();
+    // The signed choice cannot be replayed for another account, visit or incident.
+    const secret = JSON.stringify([this.deps.secret, 'outage-transfer', s.phone, clinicId, id, j.patient_id,
+      j.timefrom, j.branch_id, j.master_id, j.status, servicesOf(j), affected.sort()]);
+    return { c, j, outages, secret };
+  }
+
+  async alternativesFor(s: Session, clinicId: string, id: number) {
+    const ctx = await this.interruptedVisit(s, clinicId, id);
+    const { c, j } = ctx;
+    const current = this.movedSlot(c, j, { date: tsToLocalDate(j.timefrom), time: tsToLocalTime(j.timefrom) });
+    const { patients } = await this.bookingPeople(s, current, j.patient_id, false);
+    return alternatives({ ...ctx, now: this.now, clinics: this.deps.clinics, patients, linked: (doc) => this.linkedDoctors(c.id, doc) });
+  }
+
+  async transfer(s: Session, clinicId: string, id: number, token: string) {
+    const initial = await this.interruptedVisit(s, clinicId, id);
+    const choice = await verifyToken<Choice>(token, initial.secret, this.now);
+    if (!choice) throw changed();
+    const { branchId, doctorId, date, time, serviceIds } = choice;
+    const locks = [`visit:${clinicId}:${id}`, `outage:${clinicId}:${branchId}`, `outage:${clinicId}:${initial.j.branch_id}`];
+    return this.withBookingLock(s, clinicId, doctorId, async () => {
+      const { c, j, outages, secret } = await this.interruptedVisit(s, clinicId, id);
+      if (initial.secret !== secret || choice.exp * 1000 <= this.now) throw changed();
+      if (outages.some((o) => outageHits(o, clinicId, branchId, serviceIds, date))) throw changed();
+      await confirmServices(c, j, choice);
+      const proposal = { clinic: c, original: j, doctorId, branchId, serviceIds, date, time, travelMin: 15 };
+      const { patients } = await this.bookingPeople(s, proposal, j.patient_id, true);
+      const slots = await c.api.availability({ branch_id: branchId, service_ids: serviceIds.join(), staff_id: doctorId, datetime: date }, true);
+      await checkBooking(proposal, this.deps.clinics, patients, this.linkedDoctors(c.id, doctorId), this.now, true, () => true, { slots, confirm: true });
+      if (branchId === j.branch_id) {
+        const result = await c.api.moveAppointment(id, { day: date, time_from: time, master_id: doctorId, service_ids: serviceIds.join() });
+        if (result.id !== id || result.patient_id !== j.patient_id || result.day !== date || result.master_id !== doctorId ||
+            result.time_from.slice(0, 5) !== time) throw new HttpError(409, 'Проверьте результат переноса в клинике.', 'transfer_uncertain');
+        await this.recordMove(s, c, j, proposal, outages, id, result.total_cost);
+        return { id };
+      }
+      const replacement = await replaceBranch(c, j, choice, c.sourceId ?? pickSource(await c.api.patientSources()));
+      await this.recordMove(s, c, j, proposal, outages, replacement.id, visitValue(replacement));
+      return { id: replacement.id };
+    }, locks);
   }
 
   async patientVisits(s: Session) {
@@ -1480,7 +1648,7 @@ export class Gateway {
     const journal = (await c.api.journal({ master_id: userId, day: date, branch_id: branchId })).filter(
       (j) => j.master_id === userId && tsToLocalDate(j.timefrom) === date && (branchId === undefined || j.branch_id === branchId),
     );
-    const work = (await c.api.worktime({ user_id: userId, day: localDayStartTs(date), branch_id: branchId })).filter((w) => w.user_id === userId || w.doc_id === userId);
+    const work = (await c.api.worktime({ doc_id: userId, day: localDayStartTs(date), branch_id: branchId })).filter((w) => (w.doc_id || w.user_id) === userId);
     const d = await this.dict(c, [...journal.map((j) => j.branch_id), ...(branchId ? [branchId] : [])]);
     const patients = new Map<number, RawPatient>();
     for (const pid of [...new Set(journal.map((j) => j.patient_id))].slice(0, 20)) {
@@ -1497,6 +1665,38 @@ export class Gateway {
   }
 
   /** A doctor opens a card only for patients who have (or had) a visit with them in this clinic. */
+  /**
+   * A doctor looks a patient up by IIN, phone or name. Only the doctor's own patients come back (anyone ever booked
+   * to them), the same rule as the card: a search cannot reach a stranger's records. The audit keeps what kind of
+   * search it was, not the query.
+   */
+  async doctorSearch(s: Session, clinicId: string, rawQuery: string) {
+    const { c, userId } = this.doctorIn(s, clinicId);
+    const q = rawQuery.trim();
+    const digits = q.replace(/\D/g, '');
+    let kind: 'iin' | 'phone' | 'name';
+    let found: RawPatient[];
+    if (/^\d{12}$/.test(digits) && digits.length === q.replace(/\s/g, '').length) {
+      kind = 'iin';
+      found = await c.api.patients({ iin: digits });
+    } else if (digits.length >= 10 && digits.length <= 11 && /^[\d\s()+-]+$/.test(q)) {
+      kind = 'phone';
+      found = await c.api.patients({ phone: normPhone(digits) });
+    } else if (q.replace(/[^A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]/g, '').length >= 3) {
+      kind = 'name';
+      found = await c.api.patients({ fio: q.replace(/\s+/g, ' ') });
+    } else {
+      throw new HttpError(422, 'Введите ИИН (12 цифр), номер телефона или хотя бы 3 буквы фамилии.', 'validation');
+    }
+    const mine = new Set((await c.api.journal({ master_id: userId })).filter((j) => j.master_id === userId).map((j) => j.patient_id));
+    const today = todayLocal(this.now);
+    await this.audit(s, 'patients_searched', clinicId, null, { kind, results: found.filter((p) => mine.has(p.id)).length });
+    return found
+      .filter((p) => mine.has(p.id))
+      .slice(0, 20)
+      .map((p) => ({ id: p.id, fio: p.fio, age: ageOn(p.dob, today), phone: p.phone ? maskPhone(normPhone(p.phone)) : null, iin: p.iin ? `••••${p.iin.slice(-4)}` : null }));
+  }
+
   async doctorPatient(s: Session, clinicId: string, patientId: number) {
     const { c, userId } = this.doctorIn(s, clinicId);
     const journal = (await c.api.journal({ patient_id: patientId })).filter((j) => j.patient_id === patientId);
@@ -1647,8 +1847,11 @@ export class Gateway {
     const journal = (await c.api.journal({ day: date, branch_id: branchId })).filter(
       (j) => tsToLocalDate(j.timefrom) === date && branches.includes(j.branch_id),
     );
-    const work = await c.api.worktime({ day: localDayStartTs(date), branch_id: branchId });
     const people = await this.people(c, branches);
+    // Only those who see patients count: the live clinic also keeps shifts of its administrator, who has no services.
+    const work = (await c.api.worktime({ day: localDayStartTs(date), branch_id: branchId })).filter(
+      (w) => !people.positions.size || people.positions.has(w.doc_id || w.user_id) || journal.some((j) => j.master_id === (w.doc_id || w.user_id)),
+    );
     const nowTs = Math.floor(this.now / 1000);
     const waiting = (await this.deps.waitlist.byClinic(c.id, date).catch(() => [] as WaitEntry[])).filter(
       (e) => e.date === date && branches.includes(e.branch_id),
@@ -1695,6 +1898,154 @@ export class Gateway {
     }));
   }
 
+  // ============ family mode ============
+
+  private async familyLimit(s: Session) {
+    const k = await this.limitKey(`family-lookup:${s.phone}`);
+    const f = await this.deps.limits.get(k);
+    const w = f && f.until > this.now ? f : { count: 0, until: this.now + 3_600_000 };
+    if (w.count >= FAMILY_LOOKUPS_PER_HOUR) throw new HttpError(429, `Слишком много поисков по ИИН. Попробуйте через ${Math.ceil((w.until - this.now) / 60000)} мин.`, 'locked');
+    await this.deps.limits.put(k, { count: w.count + 1, until: w.until });
+  }
+
+  /** Cards with this IIN in every clinic. Throws when there are none, or when they are the patient's own. */
+  private async cardsByIin(s: Session, rawIin: unknown) {
+    const iin = String(rawIin ?? '').replace(/\D/g, '');
+    if (!/^\d{12}$/.test(iin)) throw new HttpError(422, 'ИИН: 12 цифр.', 'validation');
+    const cards: { c: ClinicRuntime; p: RawPatient }[] = [];
+    for (const c of this.deps.clinics) {
+      try {
+        for (const p of await c.api.patients({ iin })) if (p.iin === iin) cards.push({ c, p });
+      } catch (e) {
+        console.error(`iin lookup failed for clinic ${c.id}`, e);
+      }
+    }
+    if (!cards.length) throw new HttpError(404, 'Карточку с таким ИИН не нашли ни в одной клинике. Пусть человек один раз запишется сам или через регистратуру.', 'not_found');
+    if (cards.some(({ c, p }) => s.links[c.id] === p.id)) throw new HttpError(409, 'Это ваша собственная карточка.', 'own_card');
+    return { iin, cards };
+  }
+
+  /** Before adding: whose card this IIN opens, shown with initials so a typo is caught and nothing more is revealed. */
+  async familyLookup(s: Session, rawIin: unknown) {
+    this.patientOnly(s);
+    await this.familyLimit(s);
+    const { cards } = await this.cardsByIin(s, rawIin);
+    const p = cards[0].p;
+    const age = ageOn(p.dob, todayLocal(this.now));
+    const phone = cards.map((x) => normPhone(x.p.phone ?? '')).find((x) => /^7\d{10}$/.test(x)) ?? null;
+    return {
+      name: shortFio(p.fio),
+      age,
+      minor: (age ?? 99) < 18,
+      clinics: [...new Set(cards.map((x) => x.c.name))],
+      phone: phone ? maskPhone(phone) : null,
+      consent: (age ?? 99) < 18 ? 'clinic' : phone === s.phone ? 'own_phone' : phone ? 'code' : 'clinic',
+    };
+  }
+
+  private async sendFamilyCode(s: Session, row: FamilyRow) {
+    const code = randomDigits(6);
+    const updated = await this.deps.family.update(s.phone, row.id!, {
+      code_hash: await sha256Hex(`family:${row.id}:${code}:${this.deps.secret}`),
+      code_expires: this.now + FAMILY_CODE_MS,
+      attempts: 0,
+    });
+    const text =
+      `MyDoc: ${s.name} хочет добавить вас в семейный доступ. Он сможет видеть ваши записи и заключения врачей и записывать вас к врачу. ` +
+      `Если вы согласны, сообщите ему код ${code}. Код действует 30 минут. Не согласны — просто не сообщайте его.`;
+    const delivered = await this.deps.sender.send(row.member_phone!, text).catch(() => false);
+    if (!delivered && !this.deps.demo) throw new HttpError(503, 'Не удалось отправить код в WhatsApp. Попробуйте позже или подтвердите через клинику.', 'delivery_failed');
+    return { row: updated ?? row, demoCode: delivered ? undefined : code };
+  }
+
+  private familyDto(row: FamilyRow) {
+    const age = ageOn(row.birth_date, todayLocal(this.now));
+    return {
+      id: row.id,
+      name: row.member_name,
+      age,
+      relation: row.relation,
+      status: row.status,
+      phone: row.member_phone ? maskPhone(row.member_phone) : null,
+      clinics: row.cards.map((x) => ({ clinicId: x.clinic_id, clinicName: this.deps.clinics.find((c) => c.id === x.clinic_id)?.name ?? x.clinic_id, patientId: x.patient_id })),
+    };
+  }
+
+  async familyList(s: Session) {
+    if (s.role === 'guest') return [];
+    this.patientOnly(s);
+    return (await this.deps.family.byOwner(s.phone)).map((r) => this.familyDto(r));
+  }
+
+  /**
+   * Adds a relative by IIN. A child, or an adult without a phone, waits for the clinic's confirmation; an adult with a
+   * phone gets a WhatsApp code to pass on; an adult whose card carries the patient's own phone opens at once.
+   */
+  async familyAdd(s: Session, b: { iin: unknown; relation: unknown }) {
+    this.patientOnly(s);
+    const relation = RELATIONS.includes(b.relation as Relation) ? (b.relation as Relation) : null;
+    if (!relation) throw new HttpError(422, 'Укажите, кем вам приходится этот человек.', 'validation');
+    const { iin, cards } = await this.cardsByIin(s, b.iin);
+    const existing = (await this.deps.family.byOwner(s.phone)).find((r) => r.member_iin === iin);
+    if (existing) throw new HttpError(409, 'Этот человек уже в вашей семье.', 'exists');
+    const p = cards[0].p;
+    const minor = (ageOn(p.dob, todayLocal(this.now)) ?? 99) < 18;
+    const phone = cards.map((x) => normPhone(x.p.phone ?? '')).find((x) => /^7\d{10}$/.test(x)) ?? null;
+    const status = minor || !phone ? 'clinic' : phone === s.phone ? 'confirmed' : 'code';
+    let row = await this.deps.family.add({
+      owner_phone: s.phone, member_iin: iin, member_name: p.fio, birth_date: p.dob, sex: p.sex, relation,
+      cards: cards.map(({ c, p: x }) => ({ clinic_id: c.id, patient_id: x.id })), member_phone: phone, status,
+      code_hash: null, code_expires: null, attempts: 0, created_at: new Date(this.now).toISOString(), confirmed_at: status === 'confirmed' ? new Date(this.now).toISOString() : null,
+    });
+    if (status === 'clinic') {
+      // The front desk checks the birth certificate or a power of attorney; the owner confirms in the app.
+      for (const { c, p: x } of cards) {
+        await this.deps.guardians.request({
+          clinic_id: c.id, child_id: x.id, child_name: x.fio, child_age: ageOn(x.dob, todayLocal(this.now)), parent_phone: s.phone, parent_name: s.name,
+          status: 'pending', requested_at: new Date(this.now).toISOString(), decided_at: null, decided_by: null,
+        });
+      }
+    }
+    let demoCode: string | undefined;
+    if (status === 'code') ({ row, demoCode } = await this.sendFamilyCode(s, row));
+    await this.audit(s, 'family_added', cards[0].c.id, cards[0].p.id, { relation, consent: status });
+    return { member: this.familyDto(row), ...(demoCode ? { demoCode } : {}) };
+  }
+
+  async familyResend(s: Session, id: number) {
+    this.patientOnly(s);
+    const row = (await this.deps.family.byOwner(s.phone)).find((r) => r.id === id);
+    if (!row || row.status !== 'code') throw new HttpError(404, 'Ожидающего кода нет.', 'not_found');
+    await this.throttleSend(`family:${id}`);
+    const { demoCode } = await this.sendFamilyCode(s, row);
+    return { sent: true, ...(demoCode ? { demoCode } : {}) };
+  }
+
+  /** The relative's code: their consent. Five wrong tries burn it. */
+  async familyConfirm(s: Session, id: number, rawCode: unknown) {
+    this.patientOnly(s);
+    const row = (await this.deps.family.byOwner(s.phone)).find((r) => r.id === id);
+    if (!row || row.status !== 'code' || !row.code_hash) throw new HttpError(404, 'Ожидающего кода нет.', 'not_found');
+    if (!row.code_expires || row.code_expires < this.now) throw new HttpError(401, 'Код истёк. Отправьте новый.', 'code_expired');
+    if (row.attempts >= 5) throw new HttpError(429, 'Слишком много попыток. Отправьте новый код.', 'locked');
+    const code = String(rawCode ?? '').replace(/\D/g, '');
+    if (row.code_hash !== (await sha256Hex(`family:${id}:${code}:${this.deps.secret}`))) {
+      await this.deps.family.update(s.phone, id, { attempts: row.attempts + 1 });
+      throw new HttpError(401, 'Неверный код.', 'bad_code');
+    }
+    const done = await this.deps.family.update(s.phone, id, { status: 'confirmed', code_hash: null, code_expires: null, confirmed_at: new Date(this.now).toISOString() });
+    await this.audit(s, 'family_confirmed', row.cards[0]?.clinic_id ?? null, row.cards[0]?.patient_id ?? null, { by: 'code' });
+    return this.familyDto(done ?? row);
+  }
+
+  async familyRemove(s: Session, id: number) {
+    this.patientOnly(s);
+    const row = (await this.deps.family.byOwner(s.phone)).find((r) => r.id === id);
+    if (!row || !(await this.deps.family.remove(s.phone, id))) throw new HttpError(404, 'Такого члена семьи нет.', 'not_found');
+    await this.audit(s, 'family_removed', row.cards[0]?.clinic_id ?? null, row.cards[0]?.patient_id ?? null, {});
+    return { ok: true };
+  }
+
   // ============ children ============
 
   /** The patient's children: their cards, and whether the clinic confirmed the parent as representative. */
@@ -1702,10 +2053,16 @@ export class Gateway {
     if (s.role === 'guest') return [];
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     const today = todayLocal(this.now);
-    const out = [];
-    for (const { c, p } of await this.childrenOf(s, true)) {
+    const out: { clinicId: string; clinicName: string; id: number; name: string; age: number | null; access: string; kind: 'phone' | 'added'; relation: Relation; memberId: number | null }[] = [];
+    for (const { c, p } of await this.phoneChildren(s, true)) {
       const g = await this.deps.guardians.get(c.id, p.id, s.phone);
-      out.push({ clinicId: c.id, clinicName: c.name, id: p.id, name: p.fio, age: ageOn(p.dob, today), access: g?.status ?? 'none' });
+      out.push({ clinicId: c.id, clinicName: c.name, id: p.id, name: p.fio, age: ageOn(p.dob, today), access: g?.status ?? 'none', kind: 'phone', relation: 'child', memberId: null });
+    }
+    for (const { c, p, row, open } of await this.familyCards(s, false)) {
+      if (out.some((k) => k.clinicId === c.id && k.id === p.id)) continue;
+      const g = row.status === 'clinic' ? await this.deps.guardians.get(c.id, p.id, s.phone) : null;
+      const access = open ? 'confirmed' : row.status === 'code' ? 'code' : (g?.status ?? 'pending');
+      out.push({ clinicId: c.id, clinicName: c.name, id: p.id, name: p.fio, age: ageOn(p.dob, today), access, kind: 'added', relation: row.relation, memberId: row.id ?? null });
     }
     return out;
   }
@@ -1731,8 +2088,9 @@ export class Gateway {
   /** A child's conclusions, only for a confirmed representative. */
   async childVisits(s: Session, clinicId: string, childId: number) {
     const { c, p } = await this.childIn(s, clinicId, childId);
-    const g = await this.deps.guardians.get(c.id, p.id, s.phone);
-    if (g?.status !== 'confirmed') {
+    const consented = (await this.familyCards(s, true)).some((m) => m.c.id === c.id && m.p.id === p.id);
+    const g = consented ? null : await this.deps.guardians.get(c.id, p.id, s.phone);
+    if (!consented && g?.status !== 'confirmed') {
       throw new HttpError(403, 'Медкарта ребёнка откроется, когда клиника подтвердит, что вы законный представитель.', g?.status === 'pending' ? 'guardian_pending' : 'guardian_required');
     }
     const visits = await this.seeings(c, p.id);
@@ -1831,19 +2189,38 @@ export class Gateway {
 
   // ============ equipment outages ============
 
-  /** The branch's services, and which of them each common machine serves, for the manager's form. */
-  async outageEquipment(s: Session, clinicId: string, branchId: number) {
+  /** Doctors can report shared machines only in branches where they are on staff. */
+  private async outageScope(s: Session, clinicId: string, branchId?: number) {
+    if (s.role === 'doctor') {
+      const { c, userId } = this.doctorIn(s, clinicId);
+      const branches = await this.doctorBranches(c, userId);
+      if (!branches.length || (branchId !== undefined && !branches.some((b) => b.id === branchId))) {
+        throw new HttpError(403, 'У вас нет доступа к этому филиалу.', 'forbidden');
+      }
+      return { c, branches };
+    }
     const c = this.managerIn(s, clinicId);
-    await this.branchScope(c, branchId);
-    const services = (await c.api.services({ branch_id: branchId })).filter((x) => x.status !== 0).map((x) => ({ id: x.id, name: x.name }));
+    const branches = await c.api.branches();
+    if (branchId !== undefined && !branches.some((b) => b.id === branchId)) throw new HttpError(404, 'Филиал не найден.', 'not_found');
+    return { c, branches };
+  }
+
+  private async outageServices(c: ClinicRuntime, branchId: number) {
+    return (await c.api.services({ branch_id: branchId }))
+      .filter((x) => x.branch_id === branchId && x.status !== 0)
+      .map((x) => ({ id: x.id, name: x.name }));
+  }
+
+  async outageEquipment(s: Session, clinicId: string, branchId: number) {
+    const { c } = await this.outageScope(s, clinicId, branchId);
+    const services = await this.outageServices(c, branchId);
     return {
       equipment: EQUIPMENT.map((e) => ({ id: e.id, name: e.name, serviceIds: services.filter((x) => e.re.test(x.name)).map((x) => x.id) })).filter((e) => e.serviceIds.length),
       services,
     };
   }
 
-  private async outageInput(c: ClinicRuntime, b: { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string }) {
-    await this.branchScope(c, b.branchId);
+  private async outageInput(c: ClinicRuntime, b: OutageInput) {
     const equipment = b.equipment.replace(/[\u0000-\u001F\u007F]/g, '').trim();
     const reason = b.reason.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
     if (equipment.length < 3 || equipment.length > 80) throw new HttpError(400, 'Название оборудования — от 3 до 80 символов.', 'validation');
@@ -1852,9 +2229,16 @@ export class Gateway {
     const today = todayLocal(this.now);
     if (b.dateTo < today) throw new HttpError(400, 'Поломка в прошлом: записи на эти дни уже прошли.', 'validation');
     if (addDays(b.dateFrom, 31) < b.dateTo) throw new HttpError(400, 'Не больше 31 дня за раз. Продлите поломку позже, если ремонт затянется.', 'validation');
-    const known = new Set((await c.api.services({ branch_id: b.branchId })).map((x) => x.id));
-    const serviceIds = [...new Set(b.serviceIds)].filter((id) => known.has(id));
-    if (!serviceIds.length) throw new HttpError(400, 'Выберите услуги, которые делают на этом оборудовании.', 'validation');
+    const known = new Set((await this.outageServices(c, b.branchId)).map((x) => x.id));
+    const serviceIds = [...new Set(b.serviceIds)];
+    if (!serviceIds.length || serviceIds.some((id) => !known.has(id))) {
+      throw new HttpError(400, 'Выберите услуги, которые делают на этом оборудовании.', 'validation');
+    }
+    const active = await this.deps.outages.active([c.id], today);
+    if (active.some((o) => o.branch_id === b.branchId && o.date_from <= b.dateTo && o.date_to >= b.dateFrom &&
+      serviceIds.some((id) => o.service_ids.includes(id)))) {
+      throw new HttpError(409, 'На эти даты поломка уже отмечена. Проверьте услуги и даты.', 'outage_exists');
+    }
     return { branchId: b.branchId, equipment, reason, serviceIds, dateFrom: b.dateFrom < today ? today : b.dateFrom, dateTo: b.dateTo };
   }
 
@@ -1872,11 +2256,13 @@ export class Gateway {
     return out.sort((a, b) => a.timefrom - b.timefrom);
   }
 
-  /** Before sending: who is booked on the broken machine. The manager sees initials, not full names. */
-  async outagePreview(s: Session, clinicId: string, b: { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string }) {
-    const c = this.managerIn(s, clinicId);
+  /** A shared machine can affect other doctors' patients. Only the manager sees an itemised preview. */
+  async outagePreview(s: Session, clinicId: string, b: OutageInput) {
+    const { c } = await this.outageScope(s, clinicId, b.branchId);
     const v = await this.outageInput(c, b);
     const visits = await this.outageVisits(c, v.branchId, v.serviceIds, v.dateFrom, v.dateTo);
+    const patients = new Set(visits.map((j) => j.patient_id)).size;
+    if (s.role === 'doctor') return { count: visits.length, patients, visits: [] };
     const d = await this.dict(c, [v.branchId]);
     const names = new Map<number, string>();
     for (const id of new Set(visits.slice(0, 50).map((j) => j.patient_id))) {
@@ -1885,7 +2271,8 @@ export class Gateway {
     }
     return {
       count: visits.length,
-      patients: new Set(visits.map((j) => j.patient_id)).size,
+      impact: exposure(visits.map(visitValue)),
+      patients,
       visits: visits.slice(0, 50).map((j) => ({
         id: j.id,
         date: tsToLocalDate(j.timefrom),
@@ -1898,8 +2285,13 @@ export class Gateway {
   }
 
   /** Marks the machine broken and writes to every patient booked on it in the window, one message per patient. */
-  async announceOutage(s: Session, clinicId: string, b: { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string }) {
-    const c = this.managerIn(s, clinicId);
+  async announceOutage(s: Session, clinicId: string, b: OutageInput) {
+    const { c } = await this.outageScope(s, clinicId, b.branchId);
+    // A doctor and a manager may report the same failure at the same time.
+    return this.deps.bookingLocks.run([`outage:${c.id}:${b.branchId}`], () => this.publishOutage(s, c, b));
+  }
+
+  private async publishOutage(s: Session, c: ClinicRuntime, b: OutageInput) {
     const v = await this.outageInput(c, b);
     const visits = await this.outageVisits(c, v.branchId, v.serviceIds, v.dateFrom, v.dateTo);
     const d = await this.dict(c, [v.branchId]);
@@ -1926,16 +2318,25 @@ export class Gateway {
       clinic_id: c.id, branch_id: v.branchId, equipment: v.equipment, service_ids: v.serviceIds, date_from: v.dateFrom, date_to: v.dateTo,
       reason: v.reason, author_name: s.name, affected: visits.length, notified, created_at: new Date(this.now).toISOString(), resolved_at: null,
     });
-    await this.audit(s, 'outage_announced', c.id, null, { outageId: row.id, branchId: v.branchId, equipment: v.equipment, affected: visits.length, notified });
+    await this.audit(s, 'outage_announced', c.id, null, { outageId: row.id, branchId: v.branchId, equipment: v.equipment, affected: visits.length, notified,
+      prices: visits.map((j) => [j.id, visitValue(j)]),
+    });
     return { id: row.id, affected: visits.length, patients: byPatient.size, notified };
   }
 
   async clinicOutages(s: Session, clinicId: string) {
-    const c = this.managerIn(s, clinicId);
-    const d = await this.dict(c, (await c.api.branches()).map((x) => x.id));
+    const { c, branches } = await this.outageScope(s, clinicId);
+    const names = new Map(branches.map((b) => [b.id, b.name]));
     const today = todayLocal(this.now);
-    return (await this.deps.outages.byClinic(c.id, 30)).map((o) => ({
-      id: o.id, branchId: o.branch_id, branchName: d.branches.get(o.branch_id)?.name ?? `Филиал №${o.branch_id}`, equipment: o.equipment,
+    const rows = s.role === 'doctor'
+      ? (await this.deps.outages.active([c.id], today)).filter((o) => names.has(o.branch_id))
+      : await this.deps.outages.byClinic(c.id, 30);
+    const events = s.role === 'manager' && rows.length
+      ? await this.deps.audit.movements(c.id, rows.map((o) => o.created_at).sort()[0]).catch(() => null)
+      : null;
+    return rows.map((o) => ({
+      ...(s.role === 'manager' ? { impact: events ? outageImpact(o.id!, events) : null } : {}),
+      id: o.id, branchId: o.branch_id, branchName: names.get(o.branch_id) ?? `Филиал №${o.branch_id}`, equipment: o.equipment,
       dateFrom: o.date_from, dateTo: o.date_to, reason: o.reason, affected: o.affected, notified: o.notified,
       active: !o.resolved_at && o.date_to >= today, resolvedAt: o.resolved_at, createdAt: o.created_at, author: o.author_name,
     }));

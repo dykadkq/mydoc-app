@@ -1,5 +1,5 @@
 import type { ClinicRuntime } from './service.ts';
-import type { RawJournal, RawSlot } from './mydoc/api.ts';
+import type { RawAvailability, RawJournal, RawSlot } from './mydoc/api.ts';
 import { HttpError } from './http.ts';
 import { hhmmToSec, localDayStartTs, nowLocalSec, secToHHMM, todayLocal, tsToLocalTime } from './time.ts';
 
@@ -36,6 +36,9 @@ export async function checkBooking(
   doctors: Record<string, number>,
   now: number,
   fresh: boolean,
+  open: (day: string) => boolean,
+  // A recommendation must fit an actual free interval, including on final confirmation.
+  search?: { slots: RawAvailability; confirm?: boolean },
 ) {
   const { clinic, branchId, serviceIds, doctorId, date, time, original, travelMin = 0 } = request;
   const availability = (day: string) => clinic.api.availability({
@@ -54,7 +57,7 @@ export async function checkBooking(
     // Prefer the patient's own visit if both calendars describe the same conflict.
     return (await Promise.all([true, false].flatMap((patient) => clinics.map((c) => fetchBusy(c, patient))))).flat();
   };
-  const [slots, busy] = await Promise.all([availability(date), busyOn(date)]);
+  const [slots, busy] = await Promise.all([search?.slots ?? availability(date), busyOn(date)]);
   let duration = slots.min_duration || (original && original.timeto - original.timefrom) || 0;
   if (duration <= 0) {
     const services = await clinic.api.services({ branch_id: branchId });
@@ -71,7 +74,7 @@ export async function checkBooking(
   });
   const start = localDayStartTs(date) + hhmmToSec(time);
   const hit = conflict(busy, start);
-  if (!hit) return;
+  if (!search && !hit) return [];
 
   const today = todayLocal(now);
   const suggestions = (day: string, free: typeof slots, rows: Busy[]) => {
@@ -81,16 +84,25 @@ export async function checkBooking(
     return startTimes(free.slots, duration, minStart)
       .filter((t) => !conflict(rows, midnight + hhmmToSec(t)))
       .sort((a, b) => Math.abs(hhmmToSec(a) - hhmmToSec(time)) - Math.abs(hhmmToSec(b) - hhmmToSec(time)))
-      .slice(0, 3).sort().map((t) => ({ date: day, time: t }));
+      .map((t) => ({ date: day, time: t }));
   };
-  let alternatives = suggestions(date, slots, busy);
+  const free = suggestions(date, slots, busy);
+  if (search) {
+    if (search.confirm && !free.some((slot) => slot.time === time)) {
+      throw new HttpError(409, 'Это время уже недоступно. Выберите другой вариант.', 'slot_changed');
+    }
+    return free;
+  }
+  if (!hit) return [];
+  const closest = (times: typeof free) => times.slice(0, 3).sort((a, b) => a.time.localeCompare(b.time));
+  let alternatives = closest(free);
   // Limit extra requests to MyDoc. A failure to look ahead must not hide the original conflict.
-  const nextDays = slots.available_dates.filter((d) => d > date && d >= today).sort().slice(0, 2);
+  const nextDays = slots.available_dates.filter((d) => d > date && d >= today && open(d)).sort().slice(0, 2);
   for (const next of nextDays) {
     if (alternatives.length) break;
     try {
       const [free, rows] = await Promise.all([availability(next), busyOn(next)]);
-      alternatives = suggestions(next, free, rows);
+      alternatives = closest(suggestions(next, free, rows));
     } catch {
       // The patient can still choose another day manually.
       break;

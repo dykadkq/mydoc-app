@@ -60,9 +60,13 @@ test('a WhatsApp code signs in any role, by phone or by e-mail', async () => {
   assert.equal(kim.body.role, 'doctor');
   assert.equal((await call('POST', '/auth/code/verify', { body: { login: 'kim@mydoc.demo', code: kimCode.body.demoCode } })).status, 401, 'a code works once');
 
+  // A number nobody knows gets a code too: that is how a new patient registers (see register.test.ts).
   const unknown = await call('POST', '/auth/code', { body: { login: '77009999998' } });
   assert.equal(unknown.status, 200);
-  assert.equal(unknown.body.demoCode, undefined, 'no code for numbers nobody knows, same answer');
+  assert.match(unknown.body.demoCode, /^\d{6}$/);
+  const nobody = await call('POST', '/auth/code', { body: { login: 'nobody@mydoc.demo' } });
+  assert.equal(nobody.status, 200);
+  assert.equal(nobody.body.demoCode, undefined, 'an unknown e-mail gets the same answer and no code');
 });
 
 test('ACCOUNTS adds logins for live clinics, lists test ones, keeps clinic access up to date', async () => {

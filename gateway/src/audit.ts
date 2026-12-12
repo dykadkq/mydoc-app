@@ -9,6 +9,7 @@ import type { SupabaseCreds } from './supabase.ts';
 
 export type AuditAction =
   | 'login'
+  | 'registered'
   | 'login_locked'
   | 'card_opened'
   | 'protocol_saved'
@@ -19,6 +20,10 @@ export type AuditAction =
   | 'appointment_cancelled'
   | 'appointment_moved'
   | 'guardian_confirmed'
+  | 'family_added'
+  | 'family_confirmed'
+  | 'family_removed'
+  | 'patients_searched'
   | 'guardian_rejected';
 
 export type AuditEvent = {
@@ -35,7 +40,11 @@ export type AuditEvent = {
 
 export type AuditRow = AuditEvent & { id: number };
 
+export type Movement = Pick<AuditRow, 'id' | 'action' | 'details'>;
+const impactActions: AuditAction[] = ['outage_announced', 'appointment_moved', 'appointment_cancelled'];
+
 export interface AuditLog {
+  movements(clinicId: string, fromIso: string): Promise<Movement[]>;
   add(e: AuditEvent): Promise<void>;
   /** Events of a clinic between two ISO times, newest first. */
   byClinic(clinicId: string, fromIso: string, toIso: string, limit?: number): Promise<AuditRow[]>;
@@ -44,6 +53,11 @@ export interface AuditLog {
 export class MemoryAudit implements AuditLog {
   rows: AuditRow[] = [];
   private id = 0;
+
+  async movements(clinicId: string, fromIso: string) {
+    return this.rows.filter((r) => r.clinic_id === clinicId && r.at >= fromIso && impactActions.includes(r.action))
+      .map(({ id, action, details }) => ({ id, action, details }));
+  }
 
   async add(e: AuditEvent) {
     this.rows.push({ ...e, details: { ...e.details }, id: ++this.id });
@@ -59,6 +73,19 @@ export class MemoryAudit implements AuditLog {
 
 export class SupabaseAudit implements AuditLog {
   private db: Postgrest;
+
+  async movements(clinicId: string, fromIso: string) {
+    const rows: Movement[] = [];
+    let cursor = 0;
+    for (;;) {
+      const page = await this.db.call('GET', '/audit_log?clinic_id=eq.' + encodeURIComponent(clinicId)
+        + '&at=gte.' + encodeURIComponent(fromIso) + '&action=in.(' + impactActions.join(',')
+        + ')&id=gt.' + cursor + '&order=id.asc&limit=500&select=id,action,details') as Movement[];
+      rows.push(...page);
+      if (page.length < 500) return rows;
+      cursor = page[page.length - 1].id;
+    }
+  }
 
   constructor(creds: SupabaseCreds, fetchImpl?: typeof fetch) {
     this.db = new Postgrest(creds, fetchImpl);

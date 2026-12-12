@@ -7,6 +7,7 @@ import type { DemoAccount, SessionDto } from '@/api/types';
 import { tr } from '@/i18n';
 import { clearCache } from '@/lib/cache';
 import { prettyPhone } from '@/lib/format';
+import { stash } from '@/lib/stash';
 import { useApp } from '@/state/app';
 import { BrandMark } from '@/ui/brand';
 import { Badge, Button, Card, Field, Gap, Icon, Row, Screen, Segmented, Txt, useToast } from '@/ui/kit';
@@ -82,15 +83,20 @@ export default function Login() {
         setCodeSent(true);
         if (r.demoCode) {
           setCode(r.demoCode);
-          toast(tr('Демо-режим: код {0} подставлен. В рабочем режиме он приходит в WhatsApp.', r.demoCode));
+          toast(tr('Код {0} подставлен автоматически.', r.demoCode));
         } else {
-          toast(tr('Если номер есть в клинике, код придёт в WhatsApp.'));
+          toast(value.includes('@') ? tr('Если почта есть в системе, код придёт в WhatsApp.') : tr('Код отправлен в WhatsApp.'));
         }
       });
     }
     if (byCode) {
       if (code.trim().length < 6) return setError(tr('Введите код из WhatsApp.'));
-      return run(async () => finish(await api.post<SessionDto>('/auth/code/verify', { login: value, code: code.trim() })));
+      return run(async () => {
+        const r = await api.post<SessionDto | { register: true; ticket: string; phone: string }>('/auth/code/verify', { login: value, code: code.trim() });
+        // A number nobody knows yet: the code proved it, now the short registration form.
+        if ('register' in r) router.replace({ pathname: '/register', params: { key: stash({ ticket: r.ticket, phone: r.phone }) } });
+        else await finish(r);
+      });
     }
     if (!password) return setError(tr('Введите пароль.'));
     return run(async () => finish(await api.post<SessionDto>('/auth/login', { login: value, password })));
@@ -115,7 +121,7 @@ export default function Login() {
         {tr('Вход')}
       </Txt>
       <Txt v="caption" style={{ marginTop: 6, fontSize: 14.5, lineHeight: 20 }}>
-        {tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте.')}
+        {tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте. Нет аккаунта? Войдите по коду из WhatsApp, и регистрация займёт минуту.')}
       </Txt>
       <Gap h={22} />
 
@@ -181,7 +187,7 @@ export default function Login() {
             <Row align="flex-start">
               <Icon name="logo-whatsapp" size={20} color={t.c.primaryInk} />
               <Txt v="caption" color={t.c.primaryInk} style={{ flex: 1 }}>
-                {tr('Пришлём одноразовый код в WhatsApp на номер, который знает клиника. Он действует 5 минут.')}
+                {tr('Пришлём одноразовый код в WhatsApp, он действует 5 минут. Номер новый? После кода попросим ФИО и дату рождения.')}
               </Txt>
             </Row>
           </Card>
@@ -230,9 +236,8 @@ export default function Login() {
         <View style={{ marginTop: 30 }}>
           <Row style={{ marginBottom: 10 }}>
             <Txt v="heading" style={{ fontSize: 16, flex: 1 }}>
-              {tr('Тестовые входы, данные вымышленные')}
+              {tr('Быстрый вход')}
             </Txt>
-            <Badge label={tr('Демо-режим')} tone="amber" />
           </Row>
           <View style={{ gap: 8 }}>
             {demo.map((a) => (

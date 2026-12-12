@@ -121,3 +121,20 @@ test('doctor who is also a patient switches roles; a patient cannot become a doc
   assert.equal((await call('POST', '/auth/switch-to-patient', { token: sw.body.token })).status, 403);
   assert.equal((await call('GET', '/doctor/clinics', { token: sw.body.token })).status, 403);
 });
+
+test('doctor search: by IIN, phone or name, only among their own patients', async () => {
+  const { call, login } = setup();
+  const doc = await login('doctor', AKHMETOVA);
+  const byName = await call('GET', `/doctor/clinics/samal/patients/search?q=${encodeURIComponent('серикова')}`, { token: doc });
+  assert.equal(byName.status, 200, JSON.stringify(byName.body));
+  assert.ok(byName.body.some((p: any) => p.fio === 'Серикова Алия Каиратовна'));
+  assert.ok(!byName.body.some((p: any) => p.fio === 'Серикова Гульнара Ахметовна'), 'her mother was never booked to this doctor');
+  const byIin = (await call('GET', '/doctor/clinics/samal/patients/search?q=900515400017', { token: doc })).body;
+  assert.equal(byIin.length, 1);
+  assert.equal(byIin[0].iin, '••••0017');
+  const byPhone = (await call('GET', `/doctor/clinics/samal/patients/search?q=${encodeURIComponent('+7 700 000 00 01')}`, { token: doc })).body;
+  assert.ok(byPhone.some((p: any) => p.id === 123));
+  assert.equal((await call('GET', '/doctor/clinics/samal/patients/search?q=ab', { token: doc })).status, 422);
+  const patient = await login('patient', '77000000001');
+  assert.equal((await call('GET', '/doctor/clinics/samal/patients/search?q=900515400017', { token: patient })).status, 403);
+});

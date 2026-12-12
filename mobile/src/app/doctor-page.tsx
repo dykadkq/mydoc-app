@@ -200,11 +200,17 @@ export default function DoctorPage() {
             {slots.loading ? (
               <Loading compact />
             ) : times.length ? (
-              <FadeIn key={date} lift={8} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {times.map((x) => (
-                  <TimeChip key={x} time={x} selected={x === time} onPress={() => setTime(x)} />
-                ))}
-              </FadeIn>
+              <>
+                <FadeIn key={date} lift={8} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {times.map((x) => (
+                    <TimeChip key={x} time={x} selected={x === time} onPress={() => setTime(x)} />
+                  ))}
+                </FadeIn>
+                {/* The wanted time is taken: wait for it, the patient hears in WhatsApp when someone cancels. */}
+                {!moving ? (
+                  <Button title={tr('Нужное время занято? Сообщим, если освободится')} variant="ghost" size="sm" icon="notifications-outline" onPress={joinWaitlist} loading={waitBusy} style={{ marginTop: 10 }} />
+                ) : null}
+              </>
             ) : slots.data?.full && !moving ? (
               <Card tone="amber">
                 <Txt v="bodyStrong" color={t.c.amberInk}>

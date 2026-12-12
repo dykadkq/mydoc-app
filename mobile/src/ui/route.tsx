@@ -4,11 +4,13 @@ import { Linking, Platform, Share } from 'react-native';
 
 import type { Branch } from '@/api/types';
 import { tr } from '@/i18n';
-import { ListRow, Sheet, useToast, type IconName } from '@/ui/kit';
+import { ListRow, Sheet, Txt, useToast, type IconName } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
 
 export function routeLinks(b: Branch): { label: string; hint: string; icon: IconName; url: string }[] {
   const point = b.lat != null && b.lon != null;
+  // Without an address or a point a map search would look for the branch's internal name: nothing to offer.
+  if (!point && !b.address) return [];
   const q = encodeURIComponent(b.address ?? b.name);
   const list = point
     ? [
@@ -41,6 +43,7 @@ export function RouteSheet({ branch, clinicName, onClose }: { branch: Branch | n
       {b
         ? routeLinks(b).map((r) => <ListRow key={r.label} icon={r.icon} title={r.label} subtitle={r.hint} onPress={() => open(r.url)} />)
         : null}
+      {b && !b.address && b.lat == null ? <Txt v="body">{tr('Адрес этого филиала клиника ещё не указала. Уточните его по телефону клиники.')}</Txt> : null}
       {b?.address ? (
         <>
           <ListRow

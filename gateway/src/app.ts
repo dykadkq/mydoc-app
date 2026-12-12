@@ -3,6 +3,7 @@
 import { CORS_HEADERS, HttpError, errorResponse, int, json, readJson, str } from './http.ts';
 import type { Body } from './http.ts';
 import { MyDocError } from './mydoc/api.ts';
+import { triage } from './triage.ts';
 import type { Gateway, Session } from './service.ts';
 
 type Ctx = { req: Request; url: URL; p: string[]; gw: Gateway; session: () => Promise<Session>; body: () => Promise<Body> };
@@ -13,6 +14,12 @@ const n = (s: string) => {
   if (!Number.isInteger(v) || v <= 0) throw new HttpError(400, 'Неверный идентификатор.', 'validation');
   return v;
 };
+
+async function outageStaff(ctx: Ctx) {
+  const s = await ctx.session();
+  if (s.role !== ctx.p[0]) throw new HttpError(403, 'Нет доступа к оборудованию.', 'forbidden');
+  return s;
+}
 
 const routes: Route[] = [
   ['GET', /^\/health$/, async () => ({ ok: true })],
@@ -26,6 +33,10 @@ const routes: Route[] = [
   }],
   ['POST', /^\/auth\/guest$/, async ({ gw }) => gw.guestSession()],
   ['POST', /^\/auth\/code$/, async ({ gw, body }) => gw.requestCode((await body()).login)],
+  ['POST', /^\/auth\/register$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.register({ ticket: b.ticket, fio: b.fio, birthDate: b.birthDate, sex: b.sex, iin: b.iin, consent: b.consent });
+  }],
   ['POST', /^\/auth\/code\/verify$/, async ({ gw, body }) => {
     const b = await body();
     return gw.verifyCode(b.login, b.code);
@@ -93,6 +104,10 @@ const routes: Route[] = [
     };
     return p[1] ? gw.previewBooking(s, p[0], booking) : gw.book(s, p[0], booking, req.headers.get('idempotency-key'));
   }],
+  ['GET', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)\/alternatives$/, async ({ gw, p, session }) =>
+    gw.alternativesFor(await session(), p[0], n(p[1]))],
+  ['POST', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)\/transfer$/, async ({ gw, p, session, body }) =>
+    gw.transfer(await session(), p[0], n(p[1]), str(await body(), 'offer', { required: true, max: 4096 }))],
   ['DELETE', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)$/, async ({ gw, p, session }) => gw.cancelByPatient(await session(), p[0], n(p[1]))],
   ['PATCH', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)$/, async ({ gw, p, body, session }) => {
     const s = await session();
@@ -108,6 +123,18 @@ const routes: Route[] = [
     return gw.reviewVisit(s, p[0], n(p[1]), { rating: b.rating, tags: b.tags, comment: b.comment });
   }],
   ['GET', /^\/patient\/news$/, async ({ gw, session }) => gw.patientNews(await session())],
+  // «Что беспокоит?»: free text in, the doctors to look for out. No session needed: guests browse doctors too.
+  ['POST', /^\/triage$/, async ({ body }) => triage(str(await body(), 'text', { required: true, max: 1000 }))],
+  ['GET', /^\/patient\/family$/, async ({ gw, session }) => gw.familyList(await session())],
+  ['POST', /^\/patient\/family\/lookup$/, async ({ gw, body, session }) => gw.familyLookup(await session(), (await body()).iin)],
+  ['POST', /^\/patient\/family$/, async ({ gw, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.familyAdd(s, { iin: b.iin, relation: b.relation });
+  }],
+  ['POST', /^\/patient\/family\/(\d+)\/confirm$/, async ({ gw, p, body, session }) => gw.familyConfirm(await session(), n(p[0]), (await body()).code)],
+  ['POST', /^\/patient\/family\/(\d+)\/resend$/, async ({ gw, p, session }) => gw.familyResend(await session(), n(p[0]))],
+  ['DELETE', /^\/patient\/family\/(\d+)$/, async ({ gw, p, session }) => gw.familyRemove(await session(), n(p[0]))],
   ['GET', /^\/patient\/children$/, async ({ gw, session }) => gw.patientChildren(await session())],
   ['POST', /^\/patient\/children\/([\w-]+)\/(\d+)\/access$/, async ({ gw, p, session }) => gw.requestChildAccess(await session(), p[0], n(p[1]))],
   ['GET', /^\/patient\/children\/([\w-]+)\/(\d+)\/visits$/, async ({ gw, p, session }) => gw.childVisits(await session(), p[0], n(p[1]))],
@@ -131,6 +158,8 @@ const routes: Route[] = [
   ['GET', /^\/doctor\/clinics$/, async ({ gw, session }) => gw.doctorClinics(await session())],
   ['GET', /^\/doctor\/clinics\/([\w-]+)\/schedule$/, async ({ gw, p, url, session }) =>
     gw.doctorSchedule(await session(), p[0], url.searchParams.get('date') ?? '', int(url.searchParams, 'branchId', false))],
+  ['GET', /^\/doctor\/clinics\/([\w-]+)\/patients\/search$/, async ({ gw, p, url, session }) =>
+    gw.doctorSearch(await session(), p[0], url.searchParams.get('q') ?? '')],
   ['GET', /^\/doctor\/clinics\/([\w-]+)\/patients\/(\d+)$/, async ({ gw, p, session }) => gw.doctorPatient(await session(), p[0], n(p[1]))],
   ['GET', /^\/doctor\/templates$/, async ({ gw, session }) => {
     const s = await session();
@@ -172,18 +201,19 @@ const routes: Route[] = [
     const b = await body();
     return gw.decideGuardian(s, p[0], n(p[1]), b.decision);
   }],
-  ['GET', /^\/manager\/clinics\/([\w-]+)\/outages$/, async ({ gw, p, session }) => gw.clinicOutages(await session(), p[0])],
-  ['GET', /^\/manager\/clinics\/([\w-]+)\/outages\/equipment$/, async ({ gw, p, url, session }) =>
-    gw.outageEquipment(await session(), p[0], int(url.searchParams, 'branchId')!)],
-  ['POST', /^\/manager\/clinics\/([\w-]+)\/outages(\/preview)?$/, async ({ gw, p, body, session }) => {
-    const s = await session();
-    const b = await body();
+  ['GET', /^\/(doctor|manager)\/clinics\/([\w-]+)\/outages$/, async (ctx) => ctx.gw.clinicOutages(await outageStaff(ctx), ctx.p[1])],
+  ['GET', /^\/(doctor|manager)\/clinics\/([\w-]+)\/outages\/equipment$/, async (ctx) =>
+    ctx.gw.outageEquipment(await outageStaff(ctx), ctx.p[1], int(ctx.url.searchParams, 'branchId')!)],
+  ['POST', /^\/(doctor|manager)\/clinics\/([\w-]+)\/outages(\/preview)?$/, async (ctx) => {
+    const { gw, p } = ctx;
+    const s = await outageStaff(ctx);
+    const b = await ctx.body();
     const ids = Array.isArray(b.serviceIds) ? b.serviceIds.map(Number).filter((x: number) => Number.isInteger(x) && x > 0).slice(0, 200) : [];
     const input = {
       branchId: int(b, 'branchId')!, equipment: str(b, 'equipment', { required: true, max: 80 }), serviceIds: ids,
       dateFrom: str(b, 'dateFrom', { required: true }), dateTo: str(b, 'dateTo', { required: true }), reason: str(b, 'reason', { max: 300 }),
     };
-    return p[1] ? gw.outagePreview(s, p[0], input) : gw.announceOutage(s, p[0], input);
+    return p[2] ? gw.outagePreview(s, p[1], input) : gw.announceOutage(s, p[1], input);
   }],
   ['DELETE', /^\/manager\/clinics\/([\w-]+)\/outages\/(\d+)$/, async ({ gw, p, session }) => gw.resolveOutage(await session(), p[0], n(p[1]))],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/news$/, async ({ gw, p, session }) => gw.clinicNews(await session(), p[0])],

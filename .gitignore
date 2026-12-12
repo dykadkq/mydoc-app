@@ -22,4 +22,5 @@ gateway/supabase/.temp/
 # The packed app for the permanent iPhone link, rebuilt by `npm run build:link` in mobile/
 gateway/supabase/functions/app/build.ts
 # Demo videos: large files, shared separately
-media/
+media/*
+!media/ios-expo-go-qr.png

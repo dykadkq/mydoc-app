@@ -1,5 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { View } from 'react-native';
+import { AppointmentSheet } from '@/ui/appointments';
 
 import type { Appointment, NewsItem, Visit, WaitEntry } from '@/api/types';
 import { tr } from '@/i18n';
@@ -19,6 +21,7 @@ export default function Notifications() {
   const router = useRouter();
   const t = useTheme();
   const { api, session } = useApp();
+  const [opened, setOpened] = useState<Appointment | null>(null);
 
   const data = useLoad(async () => {
     const [upcoming, past, waits, visits, news] = await Promise.all([
@@ -36,8 +39,8 @@ export default function Notifications() {
         icon: 'construct-outline',
         tone: 'coral',
         title: tr('{0} не работает до {1}', tr(a.outage!.equipment), dayMonth(a.outage!.dateTo)),
-        text: tr('Ваша запись {0} в {1}: перенесите её или отмените', relativeDay(a.date), a.timeFrom),
-        onPress: () => router.push('/appointments'),
+        text: [relativeDay(a.date), a.timeFrom, a.canChange ? tr('Варианты переноса') : tr('Позвонить в клинику')].join(' · '),
+        onPress: () => setOpened(a),
       });
     }
     for (const a of upcoming.filter((x) => daysBetween(today, x.date) <= 1)) {
@@ -82,7 +85,7 @@ export default function Notifications() {
       });
     }
     return { out, news };
-  }, []);
+  }, [], { focus: true });
 
   const tone = (k: Notice['tone']): [string, string] =>
     k === 'emerald' ? [t.c.emeraldTint, t.c.emeraldInk] : k === 'coral' ? [t.c.coralTint, t.c.coralInk] : k === 'amber' ? [t.c.amberTint, t.c.amberInk] : [t.c.primaryTint, t.c.primaryInk];
@@ -139,6 +142,7 @@ export default function Notifications() {
           </>
         )}
       </Async>
+      <AppointmentSheet a={opened} onClose={() => setOpened(null)} onChanged={() => void data.reload()} />
     </Screen>
   );
 }

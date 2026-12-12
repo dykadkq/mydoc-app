@@ -112,11 +112,14 @@ const SAMAL: ClinicSeed = {
     { id: 7, fullname: 'Ахметова Динара Сериковна', username: 'akhmetova', position: 'Врач-терапевт', branch_ids: [1, 2], service_ids: [101, 102, 1101], rating: 5, reviews_count: 34, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00', photo: 'demo://doctors/akhmetova.jpg' },
     { id: 8, fullname: 'Ким Сергей Викторович', username: 'kim', position: 'Врач УЗИ-диагностики', branch_ids: [1, 2], service_ids: [201, 202, 1201], rating: 5, reviews_count: 21, days: [1, 2, 3, 4, 5, 6], from: '10:00', to: '18:00', photo: 'demo://doctors/kim.jpg' },
     { id: 9, fullname: 'Жумабаев Ерлан Маратович', username: 'zhumabaev', position: 'Врач-кардиолог', branch_ids: [1], service_ids: [301, 302], rating: 4, reviews_count: 9, days: [2, 4, 6], from: '09:00', to: '15:00', photo: 'demo://doctors/zhumabaev.jpg' },
+    { id: 10, fullname: 'Мусина Лаура Аскаровна', username: 'musina', position: 'Врач УЗИ-диагностики', branch_ids: [2], service_ids: [1201], rating: null, reviews_count: 0, days: [1, 2, 4, 5, 6], from: '13:00', to: '19:00' },
   ],
   patients: [
     patient(123, 1, 'Серикова Алия Каиратовна', '1990-05-15', 0, '+7 700 000 00 01', '900515400017'),
     patient(124, 1, 'Оспанов Тимур Асланович', '1985-11-02', 1, '+7 700 000 00 03', '851102300024'),
     patient(126, 1, 'Бекова Жанна Ериковна', '1978-07-21', 0, '+7 700 000 00 05', '780721400051'),
+    // Алия's mother, with her own phone: the family mode adds her by IIN and she confirms with a WhatsApp code.
+    patient(127, 1, 'Серикова Гульнара Ахметовна', '1958-03-10', 0, '+7 700 000 00 11', '580310400078'),
   ],
   journal: [
     { patient_id: 123, master_id: 7, branch_id: 1, service_ids: [101], workday: -15, time: '10:00', status: 2 },
@@ -127,6 +130,7 @@ const SAMAL: ClinicSeed = {
     { patient_id: 126, master_id: 7, branch_id: 1, service_ids: [101], workday: 0, time: '15:30', status: 5 },
     { patient_id: 126, master_id: 8, branch_id: 1, service_ids: [201], workday: 0, time: '12:00', status: 1 },
     { patient_id: 123, master_id: 9, branch_id: 1, service_ids: [301, 302], workday: 1, time: '10:00', status: 4 },
+    { patient_id: 127, master_id: 9, branch_id: 1, service_ids: [301], workday: -20, time: '10:00', status: 2 },
   ],
   seeing: [
     {
@@ -154,6 +158,14 @@ const SAMAL: ClinicSeed = {
         ['Жалобы', 'Головные боли по утрам, иногда шум в ушах.'],
         ['Диагноз', 'Артериальная гипертензия 1 степени (I10)'],
         ['Назначения и рекомендации', 'Дневник АД 2 недели, ограничить соль. Консультация кардиолога.'],
+      ],
+    },
+    {
+      journal: 8,
+      sections: [
+        ['Жалобы', 'Одышка при подъёме на третий этаж, отёки голеней к вечеру.'],
+        ['Диагноз', 'Хроническая сердечная недостаточность I стадии (I50.0)'],
+        ['Назначения и рекомендации', 'ЭКГ и ЭхоКГ, контроль веса ежедневно. Повторный приём через месяц.'],
       ],
     },
   ],
@@ -249,8 +261,8 @@ const BEREKE: ClinicSeed = {
 };
 
 export const DEMO_CLINICS: { id: string; name: string; seed: ClinicSeed }[] = [
-  { id: 'samal', name: 'Демо-клиника «Самал»', seed: SAMAL },
-  { id: 'bereke', name: 'Демо-клиника «Береке»', seed: BEREKE },
+  { id: 'samal', name: 'Клиника «Самал»', seed: SAMAL },
+  { id: 'bereke', name: 'Медцентр «Береке»', seed: BEREKE },
 ];
 
 /** Test logins for the demo clinics. Documented in README; they open fictional data only. */
@@ -268,7 +280,7 @@ export const DEMO_ACCOUNTS: {
   { phone: '77000000003', role: 'patient', password: 'demo2026', name: 'Оспанов Тимур Асланович', label: 'Тимур — одна клиника', links: {} },
   { phone: '77000000002', role: 'doctor', password: 'doctor2026', name: 'Ахметова Динара Сериковна', label: 'Терапевт — две клиники, ещё и пациент', links: { samal: 7, bereke: 23 }, email: 'akhmetova@mydoc.demo' },
   { phone: '77000000004', role: 'doctor', password: 'doctor2026', name: 'Ким Сергей Викторович', label: 'УЗИ-диагност, одна клиника', links: { samal: 8 }, email: 'kim@mydoc.demo' },
-  { phone: '77000000009', role: 'manager', password: 'admin2026', name: 'Руководитель демо-клиник', label: 'обе демо-клиники', links: { samal: 1, bereke: 1 }, email: 'admin@mydoc.demo' },
+  { phone: '77000000009', role: 'manager', password: 'admin2026', name: 'Жунусова Айгерим Маратовна', label: 'Руководитель, «Самал» и «Береке»', links: { samal: 1, bereke: 1 }, email: 'admin@mydoc.demo' },
 ];
 
 /**

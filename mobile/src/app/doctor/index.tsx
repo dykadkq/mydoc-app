@@ -7,8 +7,9 @@ import { tr } from '@/i18n';
 import { addDays, chipDay, firstName, greeting, longDate, plural, todayYmd, years } from '@/lib/format';
 import { mergeSchedules, visitKey } from '@/lib/schedule';
 import { useLoad } from '@/lib/useLoad';
+import { DoctorToday } from '@/ui/doctortoday';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Badge, Card, Chip, DemoBadge, Empty, Row, Screen, Skeleton, statusTone, Txt } from '@/ui/kit';
+import { Async, Avatar, Badge, Button, Card, Chip, DemoBadge, Empty, IconButton, Row, Screen, Skeleton, statusTone, Txt } from '@/ui/kit';
 import { FadeIn } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
@@ -41,10 +42,17 @@ export default function DoctorSchedule() {
 
   return (
     <Screen tabs onRefresh={() => void schedule.refresh()} refreshing={schedule.refreshing}>
-      <Txt v="caption" style={{ marginTop: 8 }}>
-        {greeting()}
-      </Txt>
-      <Txt v="title">{firstName(session?.name ?? '')}</Txt>
+      <Row style={{ marginTop: 8, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <View>
+          <Txt v="caption">{greeting()}</Txt>
+          <Txt v="title">{firstName(session?.name ?? '')}</Txt>
+        </View>
+        <Row gap={8}>
+          <IconButton icon="search" label={tr('Поиск пациента')} onPress={() => router.push('/doctor-search')} />
+          <Button title={tr('Сообщить о поломке')} icon="construct-outline" variant="tint" size="sm"
+            onPress={() => router.push({ pathname: '/outages', params: { clinicId: clinic?.id ?? '', branchId: branchId?.toString() ?? '' } })} />
+        </Row>
+      </Row>
 
       {clinics.data && clinics.data.length > 1 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
@@ -97,6 +105,16 @@ export default function DoctorSchedule() {
           </Txt>
         </Row>
       </Card>
+
+      {date === todayYmd() && day ? (
+        <DoctorToday
+          appointments={day.appointments}
+          shifts={day.shifts}
+          onOpen={(a) =>
+            router.push({ pathname: '/patient-card', params: { clinicId: a.clinicId, patientId: String(a.patient?.id ?? ''), appointmentId: String(a.id) } })
+          }
+        />
+      ) : null}
 
       <View style={{ marginTop: 14 }}>
         <Async

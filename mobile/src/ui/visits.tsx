@@ -72,9 +72,7 @@ export async function shareVisitPdf(v: Visit, owner?: string) {
     ${v.services.length ? `<tr><td class="muted">${esc(tr('Услуги'))}</td><td>${esc(v.services.join(', '))}</td></tr>` : ''}
   </table>
   ${v.sections.map((s) => `<h2>${esc(s.title)}</h2><p>${esc(s.text)}</p>`).join('')}
-  <div class="note">${esc(tr('Электронная копия заключения из МИС MyDoc. Оригинал с подписью и печатью выдаёт клиника.'))}${
-    v.demo ? `<br/>${esc(tr('Демо-клиника: все данные вымышленные.'))}` : ''
-  }</div>
+  <div class="note">${esc(tr('Электронная копия заключения из МИС MyDoc. Оригинал с подписью и печатью выдаёт клиника.'))}</div>
 </body></html>`;
   const { uri } = await Print.printToFileAsync({ html });
   if (await Sharing.isAvailableAsync()) {

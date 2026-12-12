@@ -68,7 +68,7 @@ export default function News() {
                         {n.body}
                       </Txt>
                     </View>
-                    {n.demo ? <Badge label={tr('демо')} tone="amber" /> : <IconButton icon="trash-outline" size={36} onPress={() => remove(n)} label={tr('Удалить')} />}
+                    {n.demo ? null : <IconButton icon="trash-outline" size={36} onPress={() => remove(n)} label={tr('Удалить')} />}
                   </Row>
                 </Card>
               ))}

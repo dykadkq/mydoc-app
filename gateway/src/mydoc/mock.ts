@@ -595,17 +595,18 @@ export class MockMyDoc implements MyDocApi {
       .map((m) => ({ id: m.id, fullname: m.fullname, username: m.username }));
   }
 
-  async worktime(q: { branch_id?: number; user_id?: number; day?: number }): Promise<RawWorktime[]> {
+  async worktime(q: { branch_id?: number; doc_id?: number; day?: number }): Promise<RawWorktime[]> {
     const date = tsToLocalDate(q.day ?? Math.floor(this.now() / 1000));
     const dayTs = localDayStartTs(date);
     return this.seed.staff
-      .filter((m) => (q.user_id === undefined || m.id === q.user_id) && (q.branch_id === undefined || m.branch_ids.includes(q.branch_id)) && m.days.includes(weekday(date)))
+      .filter((m) => (q.doc_id === undefined || m.id === q.doc_id) && (q.branch_id === undefined || m.branch_ids.includes(q.branch_id)) && m.days.includes(weekday(date)))
       .map((m, i) => ({
         id: 100 + i,
         branch_id: q.branch_id ?? m.branch_ids[0],
         day: dayTs,
         doc_id: m.id,
-        user_id: m.id,
+        // As in the live clinic: user_id is whoever entered the shift (the administrator), doc_id is the doctor.
+        user_id: 1,
         time_from: dayTs + hhmmToSec(m.from),
         time_to: dayTs + hhmmToSec(m.to),
         is_staff: 1,

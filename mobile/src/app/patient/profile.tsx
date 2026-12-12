@@ -16,7 +16,7 @@ export default function PatientProfile() {
     <ProfileView>
       <Card style={{ marginTop: 12 }} padding={6}>
         <ListRow icon="calendar-outline" title={tr('Мои записи')} subtitle={tr('Предстоящие и история')} onPress={() => router.push('/appointments')} />
-        <ListRow icon="people-outline" title={tr('Дети')} subtitle={tr('Запись ребёнка и его медкарта')} onPress={() => router.push('/children')} tint={[t.c.coralTint, t.c.coralInk]} />
+        <ListRow icon="people-outline" title={tr('Семья')} subtitle={tr('Дети и родители: запись и медкарта')} onPress={() => router.push('/children')} tint={[t.c.coralTint, t.c.coralInk]} />
         <ListRow icon="notifications-outline" title={tr('Уведомления')} onPress={() => router.push('/notifications')} tint={[t.c.emeraldTint, t.c.emeraldInk]} />
       </Card>
     </ProfileView>
