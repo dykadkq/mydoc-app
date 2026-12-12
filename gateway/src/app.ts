@@ -25,6 +25,15 @@ const routes: Route[] = [
   ['GET', /^\/health$/, async () => ({ ok: true })],
   ['GET', /^\/meta$/, async ({ gw }) => gw.meta()],
 
+  ['GET', /^\/patient\/clinics\/([\w-]+)\/queue\/(\d+)$/, async ({ gw, p, session }) =>
+    gw.patientQueue(await session(), p[0], n(p[1]))],
+  ['POST', /^\/patient\/clinics\/([\w-]+)\/queue\/(\d+)$/, async ({ gw, p, session, body }) =>
+    gw.patientQueue(await session(), p[0], n(p[1]), await body())],
+  ['GET', /^\/doctor\/clinics\/([\w-]+)\/queue\/(\d+)\/(\d{4}-\d\d-\d\d)$/, async ({ gw, p, session }) =>
+    gw.doctorQueue(await session(), p[0], n(p[1]), p[2])],
+  ['POST', /^\/doctor\/clinics\/([\w-]+)\/queue\/(\d+)\/(\d{4}-\d\d-\d\d)$/, async ({ gw, p, session, body }) =>
+    gw.doctorQueue(await session(), p[0], n(p[1]), p[2], await body())],
+
   // ---- auth ----
   // One sign-in for every role: phone or e-mail plus password, or a WhatsApp code.
   ['POST', /^\/auth\/login$/, async ({ gw, body }) => {

@@ -58,6 +58,7 @@ import { MemoryAudit, SupabaseAudit } from './audit.ts';
 import { MemoryReviews, SupabaseReviews } from './reviews.ts';
 import type { ReviewStore } from './reviews.ts';
 import { MemoryNews, SupabaseNews } from './news.ts';
+import { MemoryQueue, SupabaseQueue, type QueueStore } from './queue.ts';
 import type { NewsStore } from './news.ts';
 import { MemoryGuardians, SupabaseGuardians } from './guardians.ts';
 import type { GuardianStore } from './guardians.ts';
@@ -141,6 +142,7 @@ export type GatewayOptions = {
   audit?: AuditLog;
   reviews?: ReviewStore;
   news?: NewsStore;
+  queue?: QueueStore;
   guardians?: GuardianStore;
   chats?: ChatStore;
   protocols?: ProtocolStore;
@@ -221,6 +223,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
 
   const gateway = new Gateway({
     clinics,
+    queue: opts.queue ?? (creds ? new SupabaseQueue(creds, opts.fetchImpl) : new MemoryQueue()),
     bookingLocks: new BookingLocks(creds ? new Postgrest(creds, opts.fetchImpl) : undefined),
     doctorLinks: [
       ...extra.filter((a) => a.role === 'doctor').map((a) => a.links),

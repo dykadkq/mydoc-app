@@ -7,6 +7,7 @@ import { tr } from '@/i18n';
 import { addDays, chipDay, firstName, greeting, longDate, plural, todayYmd, years } from '@/lib/format';
 import { mergeSchedules, visitKey } from '@/lib/schedule';
 import { useLoad } from '@/lib/useLoad';
+import { DoctorQueue } from '@/ui/doctorqueue';
 import { DoctorToday } from '@/ui/doctortoday';
 import { useApp } from '@/state/app';
 import { Async, Avatar, Badge, Button, Card, Chip, DemoBadge, Empty, IconButton, Row, Screen, Skeleton, statusTone, Txt } from '@/ui/kit';
@@ -105,6 +106,8 @@ export default function DoctorSchedule() {
           </Txt>
         </Row>
       </Card>
+
+      {day && <DoctorQueue visits={day.appointments} clinics={selected} />}
 
       {date === todayYmd() && day ? (
         <DoctorToday

@@ -31,6 +31,7 @@ import type { AuditAction, AuditLog } from './audit.ts';
 import { REVIEW_TAGS, REVIEW_WINDOW_DAYS, demoReviewRows, summarize } from './reviews.ts';
 import type { ReviewRow, ReviewStore } from './reviews.ts';
 import { demoNewsRows } from './news.ts';
+import { branchCode, checkQueueDate, eligible, line, matchesCode, patientView, queueRow, queueScope, type QueueKey, type QueueStore } from './queue.ts';
 import type { NewsStore } from './news.ts';
 import type { GuardianRow, GuardianStore } from './guardians.ts';
 import { Chats } from './chats.ts';
@@ -40,7 +41,7 @@ import type { People } from './pulse.ts';
 import { TEMPLATES, buildDetails, findTemplate } from './templates.ts';
 import { phpUnserialize } from './mydoc/php.ts';
 import { hashPassword, maskPhone, normPhone, randomDigits, randomPassword, sha256Hex, signToken, verifyPassword, verifyToken } from './crypto.ts';
-import { addDays, ageOn, isDate, isTime, localDayStartTs, nowLocalSec, toRuDate, todayLocal, tsToLocalDate, tsToLocalTime } from './time.ts';
+import { addDays, ageOn, hhmmToSec, isDate, isTime, localDayStartTs, nowLocalSec, toRuDate, todayLocal, tsToLocalDate, tsToLocalTime } from './time.ts';
 
 /** How to reach a branch. MyDoc does not keep this, so it comes from the gateway's clinic settings. */
 export type BranchContact = { address: string; phone?: string | null; whatsapp?: string | null; hours?: string | null; lat?: number | null; lon?: number | null };
@@ -81,6 +82,7 @@ export type Deps = {
   audit: AuditLog;
   reviews: ReviewStore;
   news: NewsStore;
+  queue: QueueStore;
   guardians: GuardianStore;
   /** Patient–concierge and patient–doctor messages (MyDoc has no chat methods). */
   chats: ChatStore;
@@ -138,6 +140,8 @@ export type AppointmentDto = {
   doctorId: number;
   doctorName: string;
   doctorPhoto: string | null;
+  queuePreview?: boolean;
+  delayMinutes?: number;
   services: { id: number; name: string; price: number }[];
   total: number;
   status: string;
@@ -1276,6 +1280,28 @@ export class Gateway {
       const d = await this.dict(c, journal.map((j) => j.branch_id));
       out.push(...journal.map((j) => this.toAppointment(c, j, d, p)));
     }
+    // Keep delayed visits visible past the original end time. Share settings reads across family visits.
+    const today = todayLocal(this.now);
+    const lines = new Map<string, ReturnType<QueueStore['read']>>();
+    await Promise.all(out.map(async a => {
+      if (!['waiting', 'confirmed', 'prepaid'].includes(a.status) || a.date < today) return;
+      if (a.date !== today) {
+        if (this.clinic(a.clinicId).api.mode !== 'demo' || a.date > addDays(today, 7)) return;
+        a.queuePreview = true;
+      }
+      const scope = queueScope({ clinic: a.clinicId, branch: a.branchId, doctor: a.doctorId, date: a.date });
+      if (!lines.has(scope)) lines.set(scope, this.deps.queue.read(scope).catch(() => []));
+      const rows = await lines.get(scope)!;
+      const delay = rows.find(r => r.state === 'settings')?.delay;
+      const mark = rows.find(r => r.slot === a.id + ':' + (localDayStartTs(a.date) + hhmmToSec(a.timeFrom)));
+      if (mark?.state === 'done') return;
+      if (delay) a.delayMinutes = delay;
+      const end = localDayStartTs(a.date) + hhmmToSec(a.timeTo) + (delay ?? 0) * 60;
+      if (a.isPast && (mark?.state === 'here' || end * 1000 >= this.now)) {
+        a.isPast = false;
+        a.statusLabel = Object.values(STATUS).find(([status]) => status === a.status)?.[1] ?? a.statusLabel;
+      }
+    }));
     const upcoming = (a: AppointmentDto) => !a.isPast && a.status !== 'cancelled';
     if (scope === 'upcoming') {
       const list = out.filter(upcoming).sort((a, b) => (a.date + a.timeFrom).localeCompare(b.date + b.timeFrom));
@@ -1344,6 +1370,86 @@ export class Gateway {
     const childs = !!j && !mine && (await this.childrenOf(s, true)).some((k) => k.c.id === clinicId && k.p.id === j.patient_id);
     if (!j || !(mine || childs)) throw new HttpError(404, 'Запись не найдена.', 'not_found');
     return { c, j };
+  }
+
+  // The patient supplies only an appointment id. Resolve all queue dimensions from the clinic.
+  async patientQueue(s: Session, clinicId: string, id: number, input?: Record<string, unknown>) {
+    this.patientOnly(s);
+    const read = async () => {
+      const { c, j } = await this.ownAppointment(s, clinicId, id, !!input);
+      if (j.id !== id || !eligible(j)) throw new HttpError(409, 'Запись больше не в очереди.', 'queue_closed');
+      const k = { clinic: c.id, doctor: j.master_id, branch: j.branch_id, date: tsToLocalDate(j.timefrom) };
+      const preview = checkQueueDate(k.date, this.now, c.api.mode === 'demo');
+      const [journal, marks] = await Promise.all([
+        c.api.journal({ master_id: k.doctor, day: k.date, branch_id: k.branch }, !!input),
+        this.deps.queue.read(queueScope(k)),
+      ]);
+      if (!journal.some(x => x.id === id && x.patient_id === j.patient_id && x.timefrom === j.timefrom)) {
+        throw new HttpError(409, 'Данные записи изменились. Обновите расписание.', 'queue_changed');
+      }
+      const view = patientView(line(k, journal, marks), id, this.now, preview);
+      if (!input) return view;
+      if (view.state === 'done' || (!preview && this.now > (j.timeto + view.delay * 60) * 1000)) {
+        throw new HttpError(409, 'Время регистрации прошло.', 'queue_closed');
+      }
+      if (view.state === 'here') return view;
+      const key = await this.limitKey('arrival:' + s.phone);
+      const attempt = await this.deps.limits.get(key);
+      if (attempt && attempt.until > this.now && attempt.count >= 5) {
+        throw new HttpError(429, 'Слишком много попыток. Попробуйте через 5 минут.', 'locked');
+      }
+      if (!await matchesCode(k, input.code, this.now, this.deps.secret)) {
+        const count = attempt && attempt.until > this.now ? attempt.count + 1 : 1;
+        await this.deps.limits.put(key, { count, until: this.now + 300_000 });
+        throw new HttpError(422, 'Код не подходит или устарел. Проверьте филиал и обновите код.', 'queue_code');
+      }
+      await this.deps.limits.delete(key);
+      await this.deps.queue.save(queueRow(k, 'here', j));
+      return { ...view, state: 'here' };
+    };
+    return input ? this.deps.bookingLocks.run([`visit:${clinicId}:${id}`, 'arrival:' + await this.limitKey(s.phone)], read) : read();
+  }
+
+  async doctorQueue(s: Session, clinicId: string, branch: number, date: string, input?: Record<string, unknown>) {
+    const { c, userId } = this.doctorIn(s, clinicId);
+    const preview = checkQueueDate(date, this.now, c.api.mode === 'demo');
+    if (!(await c.api.users({ branch_id: branch })).some(u => u.id === userId)) {
+      throw new HttpError(403, 'У вас нет доступа к этому филиалу.', 'forbidden');
+    }
+    const k: QueueKey = { clinic: clinicId, branch, date, doctor: userId };
+    const store = this.deps.queue;
+    const load = async (fresh: boolean) => {
+      const [journal, marks] = await Promise.all([
+        c.api.journal({ master_id: userId, branch_id: branch, day: date }, fresh),
+        store.read(queueScope(k)),
+      ]);
+      return line(k, journal, marks);
+    };
+    if (!input) {
+      const { visits, room, delay } = await load(false);
+      return { room, delay, preview, visits: visits.map(({ j, state }) => ({ id: j.id, state })) };
+    }
+    if (input.action === 'qr') return branchCode(k, this.now, this.deps.secret);
+    if (input.action === 'settings') {
+      const { delay, room } = input;
+      if (typeof delay !== 'number' || ![0, 5, 10, 15, 20, 30, 45, 60].includes(delay) ||
+        typeof room !== 'string' || !/^[0-9A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі .-]{0,12}$/.test(room)) {
+        throw new HttpError(422, 'Проверьте задержку и номер кабинета.', 'validation');
+      }
+      await store.save({ ...queueRow(k, 'settings'), delay, room: room.trim() });
+      return { ok: true };
+    }
+    const id = input.appointmentId;
+    if (input.action !== 'finish' || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
+      throw new HttpError(422, 'Проверьте данные приёма.', 'validation');
+    }
+    return this.deps.bookingLocks.run([`visit:${clinicId}:${id}`], async () => {
+      const { visits } = await load(true);
+      const visit = visits.find(v => v.j.id === id);
+      if (!visit) throw new HttpError(404, 'Запись не найдена.', 'not_found');
+      if (visit.state !== 'done') await store.save(queueRow(k, 'done', visit.j));
+      return { ok: true };
+    });
   }
 
   async cancelByPatient(s: Session, clinicId: string, id: number) {

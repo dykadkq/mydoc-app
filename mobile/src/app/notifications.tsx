@@ -33,6 +33,14 @@ export default function Notifications() {
     ]);
     const today = todayYmd();
     const out: Notice[] = [];
+    for (const a of upcoming.filter(x => x.delayMinutes && !x.outage)) {
+      out.push({
+        key: `delay:${a.clinicId}:${a.id}`, icon: 'time', tone: 'amber',
+        title: tr('Задержка {0} мин', a.delayMinutes!),
+        text: `${shortFio(a.doctorName)} · ${relativeDay(a.date)}, ${a.timeFrom} · ${a.branchName}`,
+        onPress: () => setOpened(a),
+      });
+    }
     for (const a of upcoming.filter((x) => x.outage)) {
       out.push({
         key: `o${a.clinicId}${a.id}`,

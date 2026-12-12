@@ -264,3 +264,17 @@ revoke all on table public.family_members from anon, authenticated, public;
 -- A patient adds, confirms and removes relatives; nothing else changes here.
 revoke all on table public.family_members from service_role;
 grant select, insert, update, delete on table public.family_members to service_role;
+
+-- Operational queue only. The journal stays in MyDoc. Old days can be removed after the shift.
+create table if not exists public.visit_queue (
+  scope text not null,
+  slot text not null,
+  day date not null,
+  state text not null check (state in ('settings', 'here', 'done')),
+  delay integer not null default 0 check (delay between 0 and 120),
+  room text not null default '' check (char_length(room) <= 12),
+  primary key (scope, slot)
+);
+alter table public.visit_queue enable row level security;
+revoke all on table public.visit_queue from anon, authenticated, public;
+grant select, insert, update, delete on table public.visit_queue to service_role;

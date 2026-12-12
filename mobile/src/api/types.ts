@@ -78,6 +78,8 @@ export type Appointment = {
   status: string;
   statusLabel: string;
   isPast: boolean;
+  queuePreview?: boolean;
+  delayMinutes?: number;
   canChange: boolean;
   patient?: { id: number; fio: string; age: number | null };
   review?: { rating: number; tags: string[]; comment: string } | null;

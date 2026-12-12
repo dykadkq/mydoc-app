@@ -10,6 +10,7 @@ import { addVisitToCalendar } from '@/lib/calendar';
 import { addDays, dayMonth, longDate, money, relativeDay, shortFio, untilText } from '@/lib/format';
 import { useApp } from '@/state/app';
 import { ask, Avatar, Badge, Button, Card, Divider, Icon, ListRow, Row, Sheet, statusTone, Txt, useToast } from '@/ui/kit';
+import { PatientQueue, QueueNotice } from './patientqueue';
 import { TransferOptions } from './transfer';
 import { useTheme } from '@/ui/theme';
 
@@ -40,6 +41,7 @@ export function AppointmentCard({ a, onPress, nearest }: { a: Appointment; onPre
         <Pill icon="calendar-outline" text={`${relativeDay(a.date)}, ${a.timeFrom}`} strong />
         <Pill icon="location-outline" text={a.branchName} />
       </View>
+      {!a.isPast && <QueueNotice a={a} />}
       {a.outage && !a.isPast ? <OutageNote o={a.outage} compact /> : null}
     </Card>
   );
@@ -153,6 +155,7 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
           <Badge label={tr(shown.statusLabel)} tone={statusTone(shown.status)} />
         </Row>
       </View>
+      {a && <PatientQueue a={a} onChanged={onChanged} />}
       {a?.outage && a.canChange && !a.isPast ? (
         <TransferOptions key={a.clinicId + ':' + a.id} visit={a} busy={busy} setBusy={setBusy}
           done={() => { onClose(); onChanged(); }} />
