@@ -1,0 +1,234 @@
+/**
+ * The four-digit sign-in code: the keypad, the lock that asks for it, and the screen where the user makes it up.
+ * Both screens lie over the app instead of being routes, so they never race the navigation after a sign-in.
+ */
+import * as Haptics from 'expo-haptics';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { tr } from '@/i18n';
+import { clearCache } from '@/lib/cache';
+import { firstName } from '@/lib/format';
+import { PIN_TRIES, useApp } from '@/state/app';
+import { BrandMark } from '@/ui/brand';
+import { Button, Icon, Txt, useToast } from '@/ui/kit';
+import { FadeIn, GLIDE, Tap, useMotion } from '@/ui/motion';
+import { useTheme } from '@/ui/theme';
+
+export const PIN_LENGTH = 4;
+
+/** 1111, 1234, 9876: guessed first, so not accepted. */
+export function weakPin(pin: string): boolean {
+  const d = pin.split('').map(Number);
+  const same = d.every((x) => x === d[0]);
+  const up = d.every((x, i) => i === 0 || x === d[i - 1] + 1);
+  const down = d.every((x, i) => i === 0 || x === d[i - 1] - 1);
+  return same || up || down;
+}
+
+function Dot({ filled }: { filled: boolean }) {
+  const t = useTheme();
+  const level = useMotion();
+  const v = useRef(new Animated.Value(filled ? 1 : 0)).current;
+  useEffect(() => {
+    if (level === 'full') Animated.spring(v, { toValue: filled ? 1 : 0, ...GLIDE }).start();
+    else v.setValue(filled ? 1 : 0);
+  }, [filled, level, v]);
+  return (
+    <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: t.c.primary, alignItems: 'center', justifyContent: 'center' }}>
+      <Animated.View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: t.c.primary, opacity: v, transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }] }} />
+    </View>
+  );
+}
+
+function Key({ children, onPress, label }: { children: ReactNode; onPress?: () => void; label: string }) {
+  const t = useTheme();
+  return (
+    <Tap
+      onPress={onPress}
+      disabled={!onPress}
+      scaleTo={0.9}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={{ width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', backgroundColor: onPress ? t.c.surface : 'transparent' }}
+    >
+      {children}
+    </Tap>
+  );
+}
+
+/**
+ * Dots and a keypad. `onDone` gets the full code and answers whether it was taken; a refused code shakes the dots
+ * and clears them, so the user simply types again.
+ */
+export function PinPad({ title, subtitle, error, onDone, footer }: { title: string; subtitle?: string; error?: string | null; onDone: (pin: string) => Promise<boolean>; footer?: ReactNode }) {
+  const t = useTheme();
+  const level = useMotion();
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const shake = useRef(new Animated.Value(0)).current;
+
+  const refuse = () => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    if (level === 'off') return setPin('');
+    const step = (to: number) => Animated.timing(shake, { toValue: to, duration: 55, easing: Easing.out(Easing.quad), useNativeDriver: true });
+    Animated.sequence([step(12), step(-12), step(8), step(-8), step(0)]).start(() => setPin(''));
+  };
+
+  const press = (digit: string) => {
+    if (busy || pin.length >= PIN_LENGTH) return;
+    void Haptics.selectionAsync().catch(() => {});
+    const next = pin + digit;
+    setPin(next);
+    if (next.length < PIN_LENGTH) return;
+    setBusy(true);
+    // A short beat so the last dot is seen filling before the answer.
+    setTimeout(() => {
+      void onDone(next)
+        .then((ok) => (ok ? setPin('') : refuse()))
+        .finally(() => setBusy(false));
+    }, 120);
+  };
+
+  const erase = () => {
+    if (busy) return;
+    setPin((p) => p.slice(0, -1));
+  };
+
+  const rows = [
+    ['1', '2', '3'],
+    ['4', '5', '6'],
+    ['7', '8', '9'],
+  ];
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
+      <FadeIn style={{ alignItems: 'center' }}>
+        <BrandMark size={56} />
+        <Txt v="title" center style={{ marginTop: 18 }}>
+          {title}
+        </Txt>
+        {subtitle ? (
+          <Txt v="caption" center style={{ marginTop: 6, maxWidth: 300 }}>
+            {subtitle}
+          </Txt>
+        ) : null}
+      </FadeIn>
+      <Animated.View style={{ flexDirection: 'row', gap: 18, marginTop: 28, transform: [{ translateX: shake }] }}>
+        {Array.from({ length: PIN_LENGTH }, (_, i) => (
+          <Dot key={i} filled={i < pin.length} />
+        ))}
+      </Animated.View>
+      <Txt v="caption" center color={t.c.red} style={{ marginTop: 14, minHeight: 36, maxWidth: 300 }}>
+        {error ?? ''}
+      </Txt>
+      <FadeIn delay={120} style={{ gap: 14, marginTop: 6 }}>
+        {rows.map((r) => (
+          <View key={r[0]} style={{ flexDirection: 'row', gap: 22 }}>
+            {r.map((d) => (
+              <Key key={d} label={d} onPress={() => press(d)}>
+                <Txt v="title" style={{ fontSize: 28 }}>
+                  {d}
+                </Txt>
+              </Key>
+            ))}
+          </View>
+        ))}
+        <View style={{ flexDirection: 'row', gap: 22 }}>
+          <Key label="">
+            <View />
+          </Key>
+          <Key label="0" onPress={() => press('0')}>
+            <Txt v="title" style={{ fontSize: 28 }}>
+              0
+            </Txt>
+          </Key>
+          <Key label={tr('Стереть')} onPress={pin.length ? erase : undefined}>
+            <Icon name="backspace-outline" size={26} color={pin.length ? t.c.graphite : t.c.mist} />
+          </Key>
+        </View>
+      </FadeIn>
+      {footer ? <View style={{ marginTop: 18 }}>{footer}</View> : null}
+    </View>
+  );
+}
+
+function Overlay({ children }: { children: ReactNode }) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  // accessibilityViewIsModal: VoiceOver reads only the code screen, not the app underneath it.
+  return <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { backgroundColor: t.c.bg, paddingTop: insets.top, paddingBottom: insets.bottom + 12, zIndex: 100, elevation: 100 }]}>{children}</View>;
+}
+
+/** Shown over the app when it opens or comes back after a while: the code, or a fresh sign-in. */
+export function LockScreen() {
+  const { session, unlock, signOut } = useApp();
+  const toast = useToast();
+  const [error, setError] = useState<string | null>(null);
+  const forgot = async () => {
+    clearCache();
+    await signOut();
+  };
+  return (
+    <Overlay>
+      <PinPad
+        title={tr('Введите код')}
+        subtitle={session?.name ? tr('{0}, это вы? Код вы придумали при входе.', firstName(session.name)) : undefined}
+        error={error}
+        onDone={async (pin) => {
+          const r = await unlock(pin);
+          if (r.ok) return true;
+          if (r.signedOut) {
+            clearCache();
+            toast(tr('Код введён неверно {0} раз. Войдите снова по номеру телефона.', PIN_TRIES), { error: true });
+            return true;
+          }
+          setError(tr('Неверный код. Осталось попыток: {0}', r.left));
+          return false;
+        }}
+        footer={<Button title={tr('Забыли код? Войти заново')} variant="ghost" size="md" onPress={() => void forgot()} />}
+      />
+    </Overlay>
+  );
+}
+
+/** Making up the code: after a sign-in to one's own account, or from Profile to change it. */
+export function PinSetup() {
+  const { pinPrompt, setPinPrompt, setPin } = useApp();
+  const toast = useToast();
+  const [first, setFirst] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const close = () => setPinPrompt(null);
+  return (
+    <Overlay>
+      <PinPad
+        key={first ? 'again' : 'first'}
+        title={first ? tr('Повторите код') : pinPrompt === 'change' ? tr('Новый код для входа') : tr('Придумайте код для входа')}
+        subtitle={first ? undefined : tr('Четыре цифры. Дальше приложение будет открываться по ним, без кода из WhatsApp.')}
+        error={error}
+        onDone={async (pin) => {
+          if (!first) {
+            if (weakPin(pin)) {
+              setError(tr('Слишком простой код. Не берите одинаковые цифры или цифры подряд.'));
+              return false;
+            }
+            setError(null);
+            setFirst(pin);
+            return true;
+          }
+          if (pin !== first) {
+            setFirst(null);
+            setError(tr('Коды не совпали. Придумайте код ещё раз.'));
+            return false;
+          }
+          await setPin(pin);
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          toast(tr('Код сохранён. В следующий раз войдёте по нему.'));
+          close();
+          return true;
+        }}
+        footer={<Button title={pinPrompt === 'change' ? tr('Отмена') : tr('Не сейчас')} variant="ghost" size="md" onPress={close} />}
+      />
+    </Overlay>
+  );
+}

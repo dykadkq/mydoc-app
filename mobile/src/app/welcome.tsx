@@ -4,24 +4,30 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { errorText } from '@/api/client';
+import { ApiError, errorText } from '@/api/client';
 import type { Role, SessionDto } from '@/api/types';
 import { tr } from '@/i18n';
 import { useApp } from '@/state/app';
 import { BrandMark } from '@/ui/brand';
-import { Button, Icon, Segmented, Txt, useToast, type IconName } from '@/ui/kit';
+import { Button, Icon, Segmented, Sheet, Txt, useToast, type IconName } from '@/ui/kit';
 import { FadeIn, Tap } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
-const ROLES: { role: Role; icon: IconName; title: string; text: string }[] = [
-  { role: 'patient', icon: 'person', title: 'Я пациент', text: 'Запись к врачу, медкарта, чат с врачом и клиникой' },
+const FEATURES: { icon: IconName; text: string }[] = [
+  { icon: 'calendar-outline', text: 'Запись к врачу за минуту' },
+  { icon: 'document-text-outline', text: 'Заключения врачей в медкарте' },
+  { icon: 'chatbubbles-outline', text: 'Чат с врачом и клиникой' },
+];
+
+const STAFF: { role: Role; icon: IconName; title: string; text: string }[] = [
   { role: 'doctor', icon: 'medkit', title: 'Я врач', text: 'Расписание, карточки пациентов, протоколы, чаты' },
   { role: 'manager', icon: 'stats-chart', title: 'Руководитель клиники', text: 'Загрузка врачей, выручка, отзывы, консьерж' },
 ];
 
 /**
- * The first screen. No sign-up: a tap on a role opens the app right away with a test account of that role
- * (fictional demo clinics plus the organizers' test clinic). Real users sign in with their own number below.
+ * The first screen, with one button. «Войти» opens the patient app at once with a test account: no sign-up,
+ * no password. The user's own records come in later from Profile → «Войти в аккаунт». Doctors and clinic
+ * owners have their own way in under the button.
  */
 export default function Welcome() {
   const router = useRouter();
@@ -30,6 +36,7 @@ export default function Welcome() {
   const insets = useSafeAreaInsets();
   const { api, prefs, setPrefs, meta, loadMeta, signIn } = useApp();
   const [busy, setBusy] = useState<Role | null>(null);
+  const [staff, setStaff] = useState(false);
 
   useEffect(() => {
     if (!meta) void loadMeta();
@@ -42,11 +49,13 @@ export default function Welcome() {
       const account = m?.demo ? m.demoAccounts.find((a) => a.role === role) : undefined;
       if (!account) {
         toast(tr('Тестовые входы сейчас выключены. Войдите по своему номеру.'), { error: true });
+        setStaff(false);
         router.push('/login');
         return;
       }
       const s = await api.post<SessionDto>('/auth/login', { login: account.email ?? account.phone, password: account.password });
       await signIn({ ...s, guest: true });
+      setStaff(false);
       router.replace('/');
     } catch (e) {
       toast(errorText(e), { error: true });
@@ -55,9 +64,33 @@ export default function Welcome() {
     }
   };
 
+  /** «Войти»: straight into the app with no account at all, nobody else's name or records. */
+  const enterAsGuest = async () => {
+    setBusy('guest');
+    try {
+      const s = await api.post<SessionDto>('/auth/guest');
+      await signIn({ ...s, guest: true });
+      router.replace('/');
+    } catch (e) {
+      // A gateway from before guests (404) still lets people in with the test patient, as the app did before.
+      if (e instanceof ApiError && e.status === 404) {
+        setBusy(null);
+        return enter('patient');
+      }
+      toast(errorText(e), { error: true });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const ownAccount = () => {
+    setStaff(false);
+    router.push('/login');
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: t.c.bg }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }} bounces={false}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom + 20 }} bounces={false}>
         <LinearGradient
           colors={[t.c.primary, t.c.primaryDeep]}
           start={{ x: 0, y: 0 }}
@@ -77,52 +110,36 @@ export default function Welcome() {
               {tr('Клиники MyDoc, ваши записи и заключения врачей в одном приложении.')}
             </Txt>
           </FadeIn>
+          <View style={{ marginTop: 22, gap: 12 }}>
+            {FEATURES.map((f, i) => (
+              <FadeIn key={f.icon} index={i} delay={160}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: '#FFFFFF26', alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name={f.icon} size={19} color="#FFFFFF" />
+                  </View>
+                  <Txt v="bodyStrong" color="#FFFFFF" style={{ flex: 1 }}>
+                    {tr(f.text)}
+                  </Txt>
+                </View>
+              </FadeIn>
+            ))}
+          </View>
         </LinearGradient>
 
-        <View style={{ paddingHorizontal: 20, paddingTop: 22, gap: 12 }}>
-          <FadeIn delay={140}>
-            <Txt v="heading">{tr('Войти без регистрации')}</Txt>
-            <Txt v="caption" style={{ marginTop: 2 }}>
-              {tr('Выберите, кем войти. Пароль не нужен: откроется тестовый вход с вымышленными данными.')}
+        {/* The way in sits low on the screen, where the thumb is. */}
+        <View style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 28, gap: 12 }}>
+          <FadeIn delay={300}>
+            <Button title={tr('Войти')} icon="arrow-forward" loading={busy === 'guest' || busy === 'patient'} disabled={busy !== null} onPress={() => void enterAsGuest()} />
+          </FadeIn>
+          <FadeIn delay={350}>
+            <Txt v="caption" center>
+              {tr('Без регистрации и пароля. Свои записи и заключения подключите потом в профиле.')}
             </Txt>
           </FadeIn>
-          {ROLES.map((r, i) => (
-            <FadeIn key={r.role} index={i} delay={200}>
-              <Tap
-                onPress={() => void enter(r.role)}
-                disabled={busy !== null}
-                scaleTo={0.97}
-                accessibilityRole="button"
-                accessibilityLabel={tr(r.title)}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: t.c.surface, borderRadius: 22, padding: 16 }}
-              >
-                <View
-                  style={{
-                    width: 50,
-                    height: 50,
-                    borderRadius: 17,
-                    backgroundColor: i === 0 ? t.c.primary : i === 1 ? t.c.coralTint : t.c.emeraldTint,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Icon name={r.icon} size={24} color={i === 0 ? '#FFFFFF' : i === 1 ? t.c.coralInk : t.c.emeraldInk} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Txt v="bodyStrong" style={{ fontSize: 16.5 }}>
-                    {tr(r.title)}
-                  </Txt>
-                  <Txt v="caption">{tr(r.text)}</Txt>
-                </View>
-                {busy === r.role ? <ActivityIndicator color={t.c.primary} /> : <Icon name="arrow-forward-circle" size={28} color={t.c.primary} />}
-              </Tap>
-            </FadeIn>
-          ))}
-
-          <FadeIn delay={380}>
-            <Button title={tr('Войти по своему номеру')} variant="ghost" size="md" icon="call-outline" onPress={() => router.push('/login')} />
+          <FadeIn delay={400}>
+            <Button title={tr('Войти как врач или руководитель')} variant="ghost" size="md" icon="medkit-outline" disabled={busy !== null} onPress={() => setStaff(true)} />
           </FadeIn>
-          <FadeIn delay={420}>
+          <FadeIn delay={450}>
             <Segmented
               options={[
                 { key: 'ru', label: 'Русский' },
@@ -134,6 +151,45 @@ export default function Welcome() {
           </FadeIn>
         </View>
       </ScrollView>
+
+      <Sheet visible={staff} onClose={() => setStaff(false)} title={tr('Для сотрудников клиники')}>
+        <Txt v="caption" style={{ marginBottom: 14 }}>
+          {tr('Тестовый вход откроет вымышленную клинику. Свой аккаунт: почта или номер телефона.')}
+        </Txt>
+        <View style={{ gap: 10 }}>
+          {STAFF.map((r, i) => (
+            <Tap
+              key={r.role}
+              onPress={() => void enter(r.role)}
+              disabled={busy !== null}
+              accessibilityRole="button"
+              accessibilityLabel={tr(r.title)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: t.c.surfaceAlt, borderRadius: 22, padding: 16 }}
+            >
+              <View
+                style={{
+                  width: 50,
+                  height: 50,
+                  borderRadius: 17,
+                  backgroundColor: i === 0 ? t.c.coralTint : t.c.emeraldTint,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Icon name={r.icon} size={24} color={i === 0 ? t.c.coralInk : t.c.emeraldInk} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Txt v="bodyStrong" style={{ fontSize: 16.5 }}>
+                  {tr(r.title)}
+                </Txt>
+                <Txt v="caption">{tr(r.text)}</Txt>
+              </View>
+              {busy === r.role ? <ActivityIndicator color={t.c.primary} /> : <Icon name="arrow-forward-circle" size={28} color={t.c.primary} />}
+            </Tap>
+          ))}
+          <Button title={tr('Войти в свой аккаунт')} variant="ghost" size="md" icon="log-in-outline" disabled={busy !== null} onPress={ownAccount} />
+        </View>
+      </Sheet>
     </View>
   );
 }

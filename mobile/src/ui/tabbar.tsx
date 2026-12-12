@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/ui/kit';
 import { Tap, useSwitch } from '@/ui/motion';
-import { useTheme } from '@/ui/theme';
+import { ANDROID_TEXT, MAX_FONT_SCALE, useTheme } from '@/ui/theme';
 
 export type TabSpec = {
   name: string;
@@ -108,11 +108,11 @@ function TabItem({ spec, focused, badge, onPress }: { spec: TabSpec; focused: bo
               justifyContent: 'center',
             }}
           >
-            <Text style={{ color: '#fff', fontSize: 10, fontFamily: t.font(800) }}>{badge > 9 ? '9+' : badge}</Text>
+            <Text maxFontSizeMultiplier={1} style={[ANDROID_TEXT, { color: '#fff', fontSize: 10, fontFamily: t.font(800) }]}>{badge > 9 ? '9+' : badge}</Text>
           </View>
         ) : null}
       </View>
-      <Text numberOfLines={1} style={{ fontFamily: t.font(focused ? 800 : 600), fontSize: 11, color }}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE} style={[ANDROID_TEXT, { fontFamily: t.font(focused ? 800 : 600), fontSize: 11, color }]}>
         {spec.label}
       </Text>
     </Tap>

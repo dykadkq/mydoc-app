@@ -1,9 +1,10 @@
 /**
- * Motion that fits the phone it runs on.
+ * Motion that fits the phone it runs on. Calm and smooth: things glide into place and settle, nothing bounces.
  *
- * - "full": springs, a short cascade when a list appears. Recent iPhones and Android phones with enough memory.
- * - "lite": quick fades without movement or cascades. Old or low-memory phones, where every frame counts.
- * - "off": no animation at all, when the user turned on Reduce Motion in the phone's settings.
+ * - "full": a soft lift-and-fade as blocks appear, a short cascade for lists, presses that sink and glide back.
+ *   Recent iPhones and Android phones with enough memory.
+ * - "lite": quick fades without movement or cascades. Budget phones, where every frame counts.
+ * - "off": no animation at all, when the user turned on Reduce Motion (on Android: "Remove animations").
  *
  * Everything animates only opacity and transform with the native driver, so it runs on the UI thread and does
  * not stutter when JavaScript is busy loading data.
@@ -27,11 +28,15 @@ import {
 export type MotionLevel = 'full' | 'lite' | 'off';
 
 function deviceLevel(): MotionLevel {
+  if (Platform.OS === 'android') {
+    // On Android expo-device takes the year class from Facebook's YearClass table, which ends at 2016, so every
+    // phone, this year's too, would count as old and lose its animations. Memory tells a budget phone instead:
+    // 2–3 GB phones report under 3.2e9 bytes, 4 GB ones about 3.6e9.
+    const memory = Device.totalMemory ?? 8e9;
+    return memory < 3.2e9 ? 'lite' : 'full';
+  }
   const year = Device.deviceYearClass ?? 2021;
-  const memory = Device.totalMemory ?? 8e9;
-  if (Platform.OS === 'android' && (memory < 3.5e9 || year < 2019)) return 'lite';
-  if (Platform.OS === 'ios' && year < 2018) return 'lite';
-  return 'full';
+  return year < 2018 ? 'lite' : 'full';
 }
 
 const byDevice = deviceLevel();
@@ -64,7 +69,13 @@ export function useMotion(): MotionLevel {
   );
 }
 
-const EASE_OUT = Easing.out(Easing.cubic);
+/** Ease-out with a long soft tail: quick at first, then it settles. cubic-bezier(0.22, 1, 0.36, 1). */
+export const SETTLE = Easing.bezier(0.22, 1, 0.36, 1);
+const EASE_OUT = SETTLE;
+/** Springs tuned just under critical damping (about 0.9): they glide to rest without a visible wobble. */
+export const GLIDE = { stiffness: 260, damping: 30, mass: 1, useNativeDriver: true } as const;
+/** The same, a little slower: for things that travel, like a tab pill or a sheet. */
+export const GLIDE_SOFT = { stiffness: 200, damping: 25, mass: 1, useNativeDriver: true } as const;
 
 /**
  * Fades a block in when it first appears, with a small lift on capable phones. `index` staggers items of a list;
@@ -90,8 +101,8 @@ export function FadeIn({
       v.setValue(1);
       return;
     }
-    const wait = level === 'full' ? delay + Math.min(index, 8) * 45 : Math.min(delay, 80);
-    const a = Animated.timing(v, { toValue: 1, duration: level === 'full' ? 380 : 200, delay: wait, easing: EASE_OUT, useNativeDriver: true });
+    const wait = level === 'full' ? delay + Math.min(index, 8) * 50 : Math.min(delay, 80);
+    const a = Animated.timing(v, { toValue: 1, duration: level === 'full' ? 560 : 220, delay: wait, easing: EASE_OUT, useNativeDriver: true });
     a.start();
     return () => a.stop();
     // Runs once: the block animates in when it mounts, later re-renders keep it still.
@@ -134,8 +145,9 @@ export function Tap({
   const s = useRef(new Animated.Value(1)).current;
   const to = (value: number) => {
     if (level === 'off') return;
-    if (level === 'full') Animated.spring(s, { toValue: value, useNativeDriver: true, speed: 40, bounciness: value === 1 ? 7 : 0 }).start();
-    else Animated.timing(s, { toValue: value, duration: 90, useNativeDriver: true }).start();
+    // Sinks quickly under the finger, then glides back without a bounce.
+    if (level === 'full' && value === 1) Animated.spring(s, { toValue: 1, ...GLIDE }).start();
+    else Animated.timing(s, { toValue: value, duration: level === 'full' ? 110 : 90, easing: SETTLE, useNativeDriver: true }).start();
   };
   return (
     <AnimatedPressable
@@ -161,8 +173,8 @@ export function useSwitch(on: boolean) {
   const v = useRef(new Animated.Value(on ? 1 : 0)).current;
   useEffect(() => {
     if (level === 'off') v.setValue(on ? 1 : 0);
-    else if (level === 'full') Animated.spring(v, { toValue: on ? 1 : 0, useNativeDriver: true, speed: 18, bounciness: 8 }).start();
-    else Animated.timing(v, { toValue: on ? 1 : 0, duration: 150, useNativeDriver: true }).start();
+    else if (level === 'full') Animated.spring(v, { toValue: on ? 1 : 0, ...GLIDE_SOFT }).start();
+    else Animated.timing(v, { toValue: on ? 1 : 0, duration: 160, easing: SETTLE, useNativeDriver: true }).start();
   }, [on, level, v]);
   return v;
 }

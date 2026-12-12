@@ -11,7 +11,7 @@ import { markSeen } from '@/lib/chats';
 import { useApp } from '@/state/app';
 import { Avatar, Empty, ErrorBox, Icon, Loading, Row, TopBar, Txt, useToast } from '@/ui/kit';
 import { FadeIn } from '@/ui/motion';
-import { useTheme } from '@/ui/theme';
+import { MAX_FONT_SCALE, useTheme } from '@/ui/theme';
 
 type Params = { threadId?: string; clinicId?: string; doctorId?: string; patientId?: string; kind?: string };
 
@@ -180,6 +180,7 @@ export default function Chat() {
             placeholder={tr('Написать сообщение')}
             placeholderTextColor={t.c.mist}
             selectionColor={t.c.primary}
+            maxFontSizeMultiplier={MAX_FONT_SCALE}
             multiline
             maxLength={2000}
             style={{ flex: 1, maxHeight: 120, minHeight: 44, borderRadius: 22, backgroundColor: t.c.surfaceAlt, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12, fontFamily: t.font(500), fontSize: 15.5, color: t.c.graphite }}

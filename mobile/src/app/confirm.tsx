@@ -11,6 +11,7 @@ import { firstName, longDate, money, years } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
 import { Avatar, Button, Card, Chip, Divider, Icon, Row, Screen, Section, Txt, useToast } from '@/ui/kit';
+import { SIGN_IN_HREF, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 
 type Params = {
@@ -35,6 +36,7 @@ export default function Confirm() {
   const t = useTheme();
   const toast = useToast();
   const { api, signIn, bump } = useApp();
+  const guest = useIsGuest();
   const [forWhom, setForWhom] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const key = useRef(idempotencyKey());
@@ -49,6 +51,12 @@ export default function Confirm() {
   );
 
   const submit = async () => {
+    // A guest has picked the doctor and the time; the booking itself needs their card, so they sign in first.
+    if (guest) {
+      toast(tr('Чтобы записаться, войдите в аккаунт.'));
+      router.push(SIGN_IN_HREF);
+      return;
+    }
     setBusy(true);
     try {
       let a: Appointment;
@@ -96,7 +104,7 @@ export default function Confirm() {
   const noCard = extra.data?.clinic && extra.data.clinic.hasCard === false;
 
   return (
-    <Screen title={moving ? tr('Перенос записи') : tr('Проверьте запись')} back footer={<Button title={moving ? tr('Перенести запись') : tr('Записаться')} onPress={submit} loading={busy} />}>
+    <Screen title={moving ? tr('Перенос записи') : tr('Проверьте запись')} back footer={<Button title={moving ? tr('Перенести запись') : guest ? tr('Войти и записаться') : tr('Записаться')} onPress={submit} loading={busy} />}>
       <Card padding={18}>
         <Row gap={14}>
           <Avatar name={p.doctorName} photo={p.doctorPhoto || null} size={64} radius={20} />

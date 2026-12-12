@@ -16,6 +16,7 @@ import { ClinicCard } from '@/ui/clinic';
 import { FollowUpCard, WaitCard } from '@/ui/offers';
 import { RouteSheet } from '@/ui/route';
 import { FadeIn } from '@/ui/motion';
+import { SIGN_IN_HREF, SignInCard, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 
 type Main = { upcoming: Appointment[]; follow: FollowUp[]; waits: WaitEntry[] };
@@ -26,6 +27,7 @@ export default function Home() {
   const t = useTheme();
   const toast = useToast();
   const { api, session, tick, prefs } = useApp();
+  const guest = useIsGuest();
   const [opened, setOpened] = useState<Appointment | null>(null);
   const [routeTo, setRouteTo] = useState<{ clinic: ClinicRef; branch: Branch } | null>(null);
 
@@ -101,13 +103,17 @@ export default function Home() {
             <Txt v="caption">{greeting()}</Txt>
             <Row gap={4}>
               <Txt v="heading" lines={1} style={{ fontSize: 20 }}>
-                {name}
+                {guest ? tr('Добро пожаловать') : name}
               </Txt>
               <Icon name="chevron-forward" size={18} color={t.c.mist} />
             </Row>
           </View>
         </Pressable>
-        <IconButton icon="notifications-outline" badge={notices} label={tr('Уведомления')} onPress={() => router.push('/notifications')} />
+        {guest ? (
+          <IconButton icon="log-in-outline" label={tr('Войти в аккаунт')} onPress={() => router.push(SIGN_IN_HREF)} />
+        ) : (
+          <IconButton icon="notifications-outline" badge={notices} label={tr('Уведомления')} onPress={() => router.push('/notifications')} />
+        )}
       </Row>
       </FadeIn>
 
@@ -131,6 +137,16 @@ export default function Home() {
         <Button title={tr('Записаться к врачу')} icon="add-circle-outline" onPress={() => router.push('/patient/book')} style={{ marginTop: 18 }} />
       </FadeIn>
 
+      {guest ? (
+        <FadeIn index={4}>
+          <SignInCard
+            icon="calendar-outline"
+            title={tr('Ваши записи к врачу')}
+            text={tr('Войдите по номеру телефона, и здесь появятся ваши записи из клиник MyDoc.')}
+            style={{ marginTop: 20 }}
+          />
+        </FadeIn>
+      ) : (
       <Async state={main} compact skeleton={<Skeleton height={140} radius={22} style={{ marginTop: 20 }} />}>
         {(d) => (
           <>
@@ -176,10 +192,11 @@ export default function Home() {
           </>
         )}
       </Async>
+      )}
 
       {home.data ? (
         <>
-          <Section title={tr('Ваша клиника')} action={tr('Все адреса')} onAction={() => router.push('/contacts')} />
+          <Section title={guest ? tr('Клиники MyDoc') : tr('Ваша клиника')} action={tr('Все адреса')} onAction={() => router.push('/contacts')} />
           <FadeIn>
             <ClinicCard clinic={home.data.clinic} branch={home.data.branch} onRoute={() => setRouteTo(home.data!)} onAll={() => router.push('/contacts')} />
           </FadeIn>

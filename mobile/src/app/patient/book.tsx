@@ -12,7 +12,7 @@ import { Async, Avatar, Card, CategoryArt, Chip, Empty, Icon, Row, Screen, Secti
 import { confirmHref } from '@/ui/offers';
 import { PlaceButton, PlaceSheet } from '@/ui/place';
 import { FadeIn, Tap } from '@/ui/motion';
-import { useTheme } from '@/ui/theme';
+import { MAX_FONT_SCALE, useTheme } from '@/ui/theme';
 
 /** Kept while the app runs, so the catalogue opens on the same clinic and branch next time. */
 let lastPlace: Place | null = null;
@@ -95,6 +95,7 @@ export default function Book() {
           placeholder={tr('Врач, специальность или услуга')}
           placeholderTextColor={t.c.mist}
           selectionColor={t.c.primary}
+          maxFontSizeMultiplier={MAX_FONT_SCALE}
           returnKeyType="search"
           style={{ flex: 1, fontFamily: t.font(600), fontSize: 15.5, color: t.c.graphite }}
         />

@@ -1,6 +1,7 @@
 /** Shapes of the gateway's JSON (camelCase). Mirrors gateway/src/service.ts. */
 
-export type Role = 'patient' | 'doctor' | 'manager';
+/** `guest`: came in with «Войти» and no account. Sees the clinics and doctors, nothing personal. */
+export type Role = 'patient' | 'doctor' | 'manager' | 'guest';
 
 export type ClinicRef = { id: string; name: string; mode?: 'live' | 'demo'; hasCard?: boolean };
 

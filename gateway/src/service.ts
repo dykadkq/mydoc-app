@@ -41,7 +41,8 @@ export type ClinicRuntime = {
 
 export type Session = {
   v: 1;
-  role: Role;
+  /** `guest`: «Войти» without an account. No phone, no cards: it may browse the catalogue and nothing else. */
+  role: Role | 'guest';
   phone: string;
   name: string;
   links: Record<string, number>;
@@ -311,6 +312,22 @@ export class Gateway {
       name,
       clinics: Object.keys(links).map((id) => ({ id, name: this.clinic(id).name })),
     };
+  }
+
+  /**
+   * «Войти» without an account: a session with no phone and no cards. Patient methods check the role, so a guest
+   * gets empty lists where the app reads and a «sign in» answer where it writes; the catalogue stays open.
+   */
+  async guestSession() {
+    const exp = Math.floor(this.now / 1000) + this.deps.sessionTtlSec;
+    const session: Session = { v: 1, role: 'guest', phone: '', name: 'Гость', links: {}, exp };
+    return { token: await signToken(session, this.deps.secret), expiresAt: new Date(exp * 1000).toISOString(), role: 'guest' as const, name: 'Гость', clinics: [] };
+  }
+
+  /** Patient methods: a guest is asked to sign in, doctors and owners are refused. */
+  private patientOnly(s: Session, message = 'Доступно в режиме пациента.') {
+    if (s.role === 'guest') throw new HttpError(403, 'Войдите в аккаунт: по номеру телефона, код придёт в WhatsApp.', 'login_required');
+    if (s.role !== 'patient') throw new HttpError(403, message, 'forbidden');
   }
 
   async authenticate(header: string | null): Promise<Session> {
@@ -676,6 +693,7 @@ export class Gateway {
   }
 
   async me(s: Session) {
+    if (s.role === 'guest') return { role: s.role, name: s.name, phone: '', clinics: [], canSwitchToPatient: false };
     let canSwitchToPatient = false;
     if (s.role === 'doctor') canSwitchToPatient = (await this.findPatientCards(s.phone)).size > 0;
     return {
@@ -862,7 +880,7 @@ export class Gateway {
     b: { branchId: number; serviceId: number; doctorId: number; date: string; time: string; patientId?: number },
     idemKey: string | null,
   ) {
-    if (s.role !== 'patient') throw new HttpError(403, 'Запись доступна в режиме пациента.', 'forbidden');
+    this.patientOnly(s, 'Запись доступна в режиме пациента.');
     const key = idemKey ? `${s.phone}:${clinicId}:${idemKey}` : null;
     const seen = key ? this.idem.get(key) : undefined;
     if (seen && seen.exp > this.now) return seen.value;
@@ -942,6 +960,7 @@ export class Gateway {
   }
 
   async patientAppointments(s: Session, scope: 'upcoming' | 'past') {
+    if (s.role === 'guest') return [];
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     const out: AppointmentDto[] = [];
     for (const [clinicId, patientId] of Object.entries(s.links)) {
@@ -1007,7 +1026,7 @@ export class Gateway {
   }
 
   private async ownAppointment(s: Session, clinicId: string, id: number): Promise<{ c: ClinicRuntime; j: RawJournal }> {
-    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    this.patientOnly(s);
     const c = this.clinic(clinicId);
     const [j] = await c.api.journal({ id });
     const mine = !!j && s.links[clinicId] !== undefined && j.patient_id === s.links[clinicId];
@@ -1050,6 +1069,7 @@ export class Gateway {
   }
 
   async patientVisits(s: Session) {
+    if (s.role === 'guest') return [];
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     const out: VisitDto[] = [];
     for (const [clinicId, patientId] of Object.entries(s.links)) {
@@ -1089,6 +1109,7 @@ export class Gateway {
    * Each comes with free times of that day, so the app books it in one tap.
    */
   async patientFollowUps(s: Session) {
+    if (s.role === 'guest') return [];
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     const today = todayLocal(this.now);
     const out = [];
@@ -1187,6 +1208,7 @@ export class Gateway {
   }
 
   async myWaitlist(s: Session) {
+    if (s.role === 'guest') return [];
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     const today = todayLocal(this.now);
     if (this.purgedOn !== today) {
@@ -1199,7 +1221,7 @@ export class Gateway {
 
   /** "Tell me when time frees up": the doctor's day is full, the patient waits for a cancellation. */
   async joinWaitlist(s: Session, b: { clinicId: string; branchId: number; doctorId: number; serviceId: number; date: string }) {
-    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    this.patientOnly(s);
     const today = todayLocal(this.now);
     if (!isDate(b.date) || b.date < today || b.date > addDays(today, WAIT_HORIZON_DAYS)) {
       throw new HttpError(400, `Выберите день в ближайшие ${WAIT_HORIZON_DAYS} дней.`, 'validation');
@@ -1218,7 +1240,7 @@ export class Gateway {
   }
 
   async leaveWaitlist(s: Session, id: string) {
-    if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
+    this.patientOnly(s);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !(await this.deps.waitlist.remove(s.phone, id))) {
       throw new HttpError(404, 'Заявка не найдена.', 'not_found');
     }
@@ -1493,6 +1515,7 @@ export class Gateway {
 
   /** The patient's children: their cards, and whether the clinic confirmed the parent as representative. */
   async patientChildren(s: Session) {
+    if (s.role === 'guest') return [];
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     const today = todayLocal(this.now);
     const out = [];
@@ -1594,6 +1617,7 @@ export class Gateway {
 
   /** News of the clinics where the patient has a card. */
   async patientNews(s: Session) {
+    if (s.role === 'guest') return [];
     if (s.role !== 'patient') throw new HttpError(403, 'Доступно в режиме пациента.', 'forbidden');
     return this.newsOf(Object.keys(s.links), 20);
   }

@@ -1,10 +1,11 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Keyboard, Pressable, View } from 'react-native';
 
 import { errorText } from '@/api/client';
 import type { DemoAccount, SessionDto } from '@/api/types';
 import { tr } from '@/i18n';
+import { clearCache } from '@/lib/cache';
 import { prettyPhone } from '@/lib/format';
 import { useApp } from '@/state/app';
 import { BrandMark } from '@/ui/brand';
@@ -17,9 +18,11 @@ export default function Login() {
   const router = useRouter();
   const t = useTheme();
   const toast = useToast();
-  const { api, signIn, meta, loadMeta } = useApp();
+  const { api, signIn, meta, loadMeta, hasPin, setPinPrompt } = useApp();
+  // Profile → «Войти в аккаунт» opens straight on the WhatsApp code: patients rarely have a password here.
+  const { via } = useLocalSearchParams<{ via?: string }>();
   const [email, setEmail] = useState(false);
-  const [byCode, setByCode] = useState(false);
+  const [byCode, setByCode] = useState(via === 'code');
   const [codeSent, setCodeSent] = useState(false);
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -57,7 +60,16 @@ export default function Login() {
   };
 
   const finish = async (s: SessionDto) => {
-    await signIn(s);
+    // Someone may come here from a test account: its records must not flash on the screens of the real one.
+    clearCache();
+    // Test accounts are for looking around: no code of their own, and Profile keeps the way to a real account.
+    const digits = (x: string) => x.replace(/\D/g, '').slice(-10);
+    const test = (meta?.demo ? meta.demoAccounts : []).some((a) =>
+      value.includes('@') ? a.email?.toLowerCase() === value.toLowerCase() : digits(a.phone) === digits(value),
+    );
+    await signIn(test ? { ...s, guest: true } : s);
+    // One's own account: offer to make up a code, so next time the app opens without WhatsApp.
+    if (!test && !hasPin) setPinPrompt('setup');
     router.replace('/');
   };
 

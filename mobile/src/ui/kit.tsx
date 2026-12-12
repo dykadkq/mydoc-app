@@ -13,7 +13,7 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  Text,
+  Text as RNText,
   TextInput,
   View,
   type ImageSourcePropType,
@@ -28,14 +28,19 @@ import { ApiError, errorText } from '@/api/client';
 import { tr } from '@/i18n';
 import { initials } from '@/lib/format';
 import * as Haptics from 'expo-haptics';
-import { FadeIn, Tap, useMotion } from '@/ui/motion';
-import { tintAt, useTheme, type Variant } from '@/ui/theme';
+import { FadeIn, GLIDE, GLIDE_SOFT, SETTLE, Tap, useMotion } from '@/ui/motion';
+import { ANDROID_TEXT, MAX_FONT_SCALE, tintAt, useTheme, type Variant } from '@/ui/theme';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
 export const Icon = Ionicons;
 
 // ---------------------------------------------------------------- text
+
+/** Every text of the shared components: no Android font padding, and the phone's text size capped so layouts hold. */
+function Text({ style, ...rest }: ComponentProps<typeof RNText>) {
+  return <RNText maxFontSizeMultiplier={MAX_FONT_SCALE} {...rest} style={[ANDROID_TEXT, style]} />;
+}
 
 export function Txt({
   v = 'body',
@@ -420,8 +425,8 @@ export function Segmented<K extends string>({ options, value, onChange }: { opti
   const x = useRef(new Animated.Value(index)).current;
   useEffect(() => {
     if (level === 'off') x.setValue(index);
-    else if (level === 'full') Animated.spring(x, { toValue: index, useNativeDriver: true, speed: 20, bounciness: 6 }).start();
-    else Animated.timing(x, { toValue: index, duration: 160, useNativeDriver: true }).start();
+    else if (level === 'full') Animated.spring(x, { toValue: index, ...GLIDE_SOFT }).start();
+    else Animated.timing(x, { toValue: index, duration: 160, easing: SETTLE, useNativeDriver: true }).start();
   }, [index, level, x]);
   const seg = width ? (width - 8) / options.length : 0;
   return (
@@ -477,6 +482,7 @@ export function Field({
         <TextInput
           placeholderTextColor={t.c.mist}
           selectionColor={t.c.primary}
+          maxFontSizeMultiplier={MAX_FONT_SCALE}
           {...input}
           onFocus={(e) => {
             setFocus(true);
@@ -737,13 +743,13 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
     if (visible) {
       setMounted(true);
       if (level === 'off') v.setValue(1);
-      else if (level === 'full') Animated.spring(v, { toValue: 1, useNativeDriver: true, speed: 16, bounciness: 4 }).start();
-      else Animated.timing(v, { toValue: 1, duration: 180, useNativeDriver: true }).start();
+      else if (level === 'full') Animated.spring(v, { toValue: 1, ...GLIDE_SOFT }).start();
+      else Animated.timing(v, { toValue: 1, duration: 180, easing: SETTLE, useNativeDriver: true }).start();
     } else if (mounted) {
       if (level === 'off') {
         v.setValue(0);
         setMounted(false);
-      } else Animated.timing(v, { toValue: 0, duration: 170, useNativeDriver: true }).start(() => setMounted(false));
+      } else Animated.timing(v, { toValue: 0, duration: 200, easing: SETTLE, useNativeDriver: true }).start(() => setMounted(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
@@ -806,9 +812,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (text, opts) => {
       if (timer.current) clearTimeout(timer.current);
       setMsg({ text, error: opts?.error });
-      Animated.spring(anim, { toValue: 1, useNativeDriver: true, friction: 8 }).start();
+      Animated.spring(anim, { toValue: 1, ...GLIDE }).start();
       timer.current = setTimeout(() => {
-        Animated.timing(anim, { toValue: 0, duration: 200, useNativeDriver: true }).start(() => setMsg(null));
+        Animated.timing(anim, { toValue: 0, duration: 220, easing: SETTLE, useNativeDriver: true }).start(() => setMsg(null));
       }, 3200);
     },
     [anim],

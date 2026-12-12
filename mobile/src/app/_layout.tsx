@@ -10,6 +10,7 @@ import { AppProvider, useApp } from '@/state/app';
 import { BrandMark } from '@/ui/brand';
 import { ToastProvider } from '@/ui/kit';
 import { useMotion } from '@/ui/motion';
+import { LockScreen, PinSetup } from '@/ui/pinpad';
 import { FONTS, useTheme } from '@/ui/theme';
 
 export default function RootLayout() {
@@ -24,7 +25,7 @@ export default function RootLayout() {
 }
 
 function Root({ fontsReady }: { fontsReady: boolean }) {
-  const { ready, session, prefs } = useApp();
+  const { ready, session, prefs, locked, pinPrompt } = useApp();
   const t = useTheme();
   const motion = useMotion();
   // Native screen transitions: iPhone-style pushes on both platforms, a fade on slow phones, none with Reduce Motion.
@@ -43,18 +44,25 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
   }
 
   const role = session?.role;
+  // While the code is asked, screen readers (TalkBack, VoiceOver) must not wander into the app underneath.
+  const covered = locked || !!pinPrompt;
   return (
     <ToastProvider>
       <StatusBar style={t.dark ? 'light' : 'dark'} />
+      <View style={{ flex: 1 }} importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={covered}>
       {/* A new language rebuilds the screens, so every text is read again. */}
       <Stack key={prefs.lang} screenOptions={{ headerShown: false, animation, contentStyle: { backgroundColor: t.c.bg } }}>
         <Stack.Screen name="index" />
         <Stack.Protected guard={!session}>
           <Stack.Screen name="welcome" />
+        </Stack.Protected>
+        {/* Someone in with a test account signs in to their own from Profile, on top of the app. */}
+        <Stack.Protected guard={!session || !!session.guest}>
           <Stack.Screen name="login" />
         </Stack.Protected>
 
-        <Stack.Protected guard={role === 'patient'}>
+        {/* A guest walks the patient's app too: the screens themselves ask to sign in where records would be. */}
+        <Stack.Protected guard={role === 'patient' || role === 'guest'}>
           <Stack.Screen name="patient" />
           <Stack.Screen name="appointments" />
           <Stack.Screen name="doctor-page" />
@@ -86,6 +94,9 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
           <Stack.Screen name="faq" />
         </Stack.Protected>
       </Stack>
+      </View>
+      {/* The code lies over the app: the screens underneath keep their place and load while it is asked. */}
+      {locked ? <LockScreen /> : pinPrompt ? <PinSetup /> : null}
     </ToastProvider>
   );
 }

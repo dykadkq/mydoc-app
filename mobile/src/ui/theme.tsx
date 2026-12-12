@@ -4,7 +4,19 @@
  * (Manrope has no Ә, Ғ, Қ, Ң, Ұ).
  */
 import { createContext, useContext } from 'react';
-import type { TextStyle } from 'react-native';
+import { Platform, type TextStyle } from 'react-native';
+
+/**
+ * Android adds the font's own top and bottom padding to every line by default. With Manrope and Montserrat that
+ * pushes text a few pixels down inside pills and buttons, so the same layout looked off-centre next to iOS.
+ */
+export const ANDROID_TEXT: TextStyle = Platform.OS === 'android' ? { includeFontPadding: false, textAlignVertical: 'center' } : {};
+
+/**
+ * How far the phone's own text size may enlarge the app's text. Larger still would push words out of cards,
+ * pills and the tab bar; 1.3 keeps the "large text" setting readable without breaking the layout.
+ */
+export const MAX_FONT_SCALE = 1.3;
 
 export type Palette = {
   bg: string;
@@ -146,6 +158,7 @@ export function makeTheme(isDark: boolean, lang: 'ru' | 'kk'): Theme {
         lineHeight: s.line,
         letterSpacing: s.spacing,
         color: s.muted ? c.slate : c.graphite,
+        ...ANDROID_TEXT,
         ...extra,
       };
     },

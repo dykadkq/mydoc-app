@@ -3,11 +3,15 @@ import { useRouter } from 'expo-router';
 import { tr } from '@/i18n';
 import { Card, ListRow } from '@/ui/kit';
 import { ProfileView } from '@/ui/profile';
+import { useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 
 export default function PatientProfile() {
   const router = useRouter();
   const t = useTheme();
+  const guest = useIsGuest();
+  // A guest has no records, children or notices of their own yet: the sign-in card says where they come from.
+  if (guest) return <ProfileView />;
   return (
     <ProfileView>
       <Card style={{ marginTop: 12 }} padding={6}>

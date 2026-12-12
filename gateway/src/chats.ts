@@ -220,6 +220,7 @@ export class Chats {
 
   /** Throws unless this session may read and write the thread. */
   private async check(s: Session, k: ThreadKey): Promise<ClinicRuntime> {
+    if (s.role === 'guest') throw new HttpError(403, 'Войдите в аккаунт, чтобы писать в чат.', 'login_required');
     const c = this.clinic(k.clinicId);
     if (s.role === 'patient') {
       if (s.links[k.clinicId] !== k.patientId) throw new HttpError(403, 'Это не ваш чат.', 'forbidden');
@@ -286,6 +287,7 @@ export class Chats {
 
   /** Every thread of the session: patients see the concierge and their doctors even before the first message. */
   async list(s: Session): Promise<ThreadDto[]> {
+    if (s.role === 'guest') return [];
     const out: ThreadDto[] = [];
     for (const [clinicId, id] of Object.entries(s.links)) {
       const c = this.deps.clinics.find((x) => x.id === clinicId);
@@ -314,6 +316,7 @@ export class Chats {
    * a doctor or the concierge passes clinicId with patientId.
    */
   async thread(s: Session, q: { id?: string | null; clinicId?: string | null; doctorId?: number; patientId?: number; kind?: string | null }): Promise<ThreadDto> {
+    if (s.role === 'guest') throw new HttpError(403, 'Войдите в аккаунт, чтобы писать в чат.', 'login_required');
     let k: ThreadKey | null = q.id ? parseThreadId(q.id) : null;
     if (!k && q.clinicId) {
       if (s.role === 'patient') {
@@ -348,7 +351,10 @@ export class Chats {
     if (!text) throw new HttpError(400, 'Напишите сообщение.', 'validation');
     if (text.length > MAX_TEXT) throw new HttpError(400, `Сообщение длиннее ${MAX_TEXT} символов.`, 'validation');
     await this.check(s, k);
-    const key = `${s.role}:${s.phone}`;
+    // check() already refuses guests; this line says so to the type checker as well.
+    const role = s.role;
+    if (role === 'guest') throw new HttpError(403, 'Войдите в аккаунт, чтобы писать в чат.', 'login_required');
+    const key = `${role}:${s.phone}`;
     const now = this.deps.now();
     const recent = (this.sent.get(key) ?? []).filter((t) => t > now - 60_000);
     if (recent.length >= BURST) throw new HttpError(429, 'Слишком много сообщений подряд. Подождите минуту.', 'locked');
@@ -358,8 +364,8 @@ export class Chats {
       clinic_id: k.clinicId,
       patient_id: k.patientId,
       doctor_id: k.doctorId,
-      author_role: s.role,
-      author_name: s.role === 'patient' ? firstName(s.name) : s.role === 'doctor' ? shortFio(s.name) : 'Консьерж',
+      author_role: role,
+      author_name: role === 'patient' ? firstName(s.name) : role === 'doctor' ? shortFio(s.name) : 'Консьерж',
       body: text,
       created_at: new Date(now).toISOString(),
     });

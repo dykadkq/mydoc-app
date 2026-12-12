@@ -8,6 +8,7 @@ import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
 import { Async, Badge, Card, Empty, Icon, Screen, Section, Skeleton, Txt, type IconName } from '@/ui/kit';
 import { FadeIn } from '@/ui/motion';
+import { SignInCard, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 import { VisitRow } from '@/ui/visits';
 
@@ -24,12 +25,28 @@ export default function Medcard() {
   const { api, session, tick } = useApp();
   const visits = useLoad(() => api.get<Visit[]>('/patient/visits'), [tick], { focus: true });
 
+  const guest = useIsGuest();
   const groups: { month: string; items: Visit[] }[] = [];
   for (const v of visits.data ?? []) {
     const m = monthYear(v.date);
     const g = groups[groups.length - 1];
     if (g && g.month === m) g.items.push(v);
     else groups.push({ month: m, items: [v] });
+  }
+
+  if (guest) {
+    return (
+      <Screen tabs>
+        <Txt v="title" style={{ marginTop: 8, marginBottom: 14 }}>
+          {tr('Медкарта')}
+        </Txt>
+        <SignInCard
+          icon="document-text-outline"
+          title={tr('Ваши заключения врачей')}
+          text={tr('Войдите по номеру телефона: покажем заключения из всех клиник MyDoc, где у вас есть карточка.')}
+        />
+      </Screen>
+    );
   }
 
   return (

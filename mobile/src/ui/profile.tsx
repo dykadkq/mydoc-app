@@ -13,13 +13,13 @@ import { useApp, type ThemeChoice } from '@/state/app';
 import { ask, Avatar, Card, DemoBadge, Divider, ListRow, Row, Screen, Section, Segmented, Txt, useToast } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
 
-const ROLE: Record<string, string> = { patient: 'Пациент', doctor: 'Врач', manager: 'Руководитель клиники' };
+const ROLE: Record<string, string> = { patient: 'Пациент', doctor: 'Врач', manager: 'Руководитель клиники', guest: 'Без аккаунта' };
 
 export function ProfileView({ children, tabs = true }: { children?: ReactNode; tabs?: boolean }) {
   const router = useRouter();
   const t = useTheme();
   const toast = useToast();
-  const { api, session, prefs, setPrefs, signOut, signIn } = useApp();
+  const { api, session, prefs, setPrefs, signOut, signIn, hasPin, setPin, setPinPrompt } = useApp();
   const me = useLoad(() => api.get<Me>('/me'), []);
   const [switching, setSwitching] = useState(false);
 
@@ -92,16 +92,31 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
 
       {children}
 
+      {/* A test account shows fictional data; the user's own records come in through their own sign-in. */}
       {session?.guest ? (
-        <Card style={{ marginTop: 12 }} padding={6} tone="primary">
-          <ListRow
-            icon="people-circle-outline"
-            title={tr('Сменить роль')}
-            subtitle={tr('Посмотреть приложение глазами пациента, врача или руководителя')}
-            onPress={() => void logout(true)}
-            tint={[t.c.surface, t.c.primaryInk]}
-          />
-        </Card>
+        <>
+          <Card style={{ marginTop: 12 }} padding={6} tone="primary">
+            <ListRow
+              icon="log-in-outline"
+              title={tr('Войти в аккаунт')}
+              subtitle={
+                session.role === 'doctor' || session.role === 'manager'
+                  ? tr('Для сотрудников: почта и пароль или код в WhatsApp.')
+                  : tr('Ваши записи и заключения из клиник MyDoc. Код придёт в WhatsApp.')
+              }
+              onPress={() => router.push(session.role === 'doctor' || session.role === 'manager' ? '/login' : '/login?via=code')}
+              tint={[t.c.surface, t.c.primaryInk]}
+            />
+          </Card>
+          <Card style={{ marginTop: 12 }} padding={6}>
+            <ListRow
+              icon="people-circle-outline"
+              title={tr('Сменить роль')}
+              subtitle={tr('Посмотреть приложение глазами пациента, врача или руководителя')}
+              onPress={() => void logout(true)}
+            />
+          </Card>
+        </>
       ) : null}
 
       {me.data?.canSwitchToPatient ? (
@@ -148,10 +163,37 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
         ) : null}
       </Card>
 
+      {session && !session.guest ? (
+        <>
+          <Section title={tr('Вход в приложение')} />
+          <Card padding={6}>
+            <ListRow
+              icon="keypad-outline"
+              title={tr('Код для входа')}
+              subtitle={hasPin ? tr('Включён. Нажмите, чтобы сменить') : tr('Не задан: приложение открывается без кода')}
+              onPress={() => setPinPrompt(hasPin ? 'change' : 'setup')}
+              tint={[t.c.primaryTint, t.c.primaryInk]}
+            />
+            {hasPin ? (
+              <ListRow
+                icon="lock-open-outline"
+                title={tr('Выключить код')}
+                danger
+                onPress={async () => {
+                  if (!(await ask(tr('Выключить код для входа?'), tr('Приложение будет открываться без кода, пока вы не выйдете.'), tr('Выключить'), true))) return;
+                  await setPin(null);
+                  toast(tr('Код выключен'));
+                }}
+              />
+            ) : null}
+          </Card>
+        </>
+      ) : null}
+
       <Section title={tr('Помощь')} />
       <Card padding={6}>
         <ListRow icon="help-buoy-outline" title={tr('Частые вопросы')} onPress={() => router.push('/faq')} tint={[t.c.amberTint, t.c.amberInk]} />
-        {session?.role === 'patient' ? (
+        {session?.role === 'patient' || session?.role === 'guest' ? (
           <ListRow icon="navigate-outline" title={tr('Контакты и как добраться')} onPress={() => router.push('/contacts')} tint={[t.c.emeraldTint, t.c.emeraldInk]} />
         ) : null}
         <ListRow icon="log-out-outline" title={tr('Выйти')} danger onPress={() => void logout(!!session?.guest)} />

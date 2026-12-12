@@ -1,7 +1,7 @@
 /** Who is signed in, the interface settings and the gateway client, shared by every screen. */
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import { AppState as PhoneAppState, useColorScheme } from 'react-native';
 
 import { Api } from '@/api/client';
 import type { Meta, SessionDto } from '@/api/types';
@@ -15,6 +15,18 @@ export type Prefs = { lang: Lang; theme: ThemeChoice; reminders: boolean };
 const DEFAULT_PREFS: Prefs = { lang: 'ru', theme: 'system', reminders: false };
 const SESSION_KEY = 'mydoc.session';
 const PREFS_KEY = 'mydoc.prefs';
+/**
+ * The user's own four-digit code for this phone. It lives in the phone's secure storage (Keychain, Android
+ * Keystore) and is never sent anywhere: it unlocks the session already on the phone, the gateway knows nothing of it.
+ */
+const PIN_KEY = 'mydoc.pin';
+/** Back from the background after this long, the app asks for the code again. */
+const LOCK_AFTER_MS = 2 * 60_000;
+/** Wrong codes in a row before the app signs out; the way back is a WhatsApp code or the password. */
+export const PIN_TRIES = 5;
+
+export type PinPrompt = 'setup' | 'change' | null;
+export type UnlockResult = { ok: boolean; left: number; signedOut: boolean };
 
 type AppState = {
   api: Api;
@@ -29,6 +41,13 @@ type AppState = {
   /** Bumped after a booking, a cancel or a move, so lists on other screens reload. */
   tick: number;
   bump: () => void;
+  /** The sign-in code: whether one is set, whether the app is locked now, and the screen that sets it. */
+  hasPin: boolean;
+  locked: boolean;
+  unlock: (pin: string) => Promise<UnlockResult>;
+  setPin: (pin: string | null) => Promise<void>;
+  pinPrompt: PinPrompt;
+  setPinPrompt: (p: PinPrompt) => void;
 };
 
 const AppContext = createContext<AppState | null>(null);
@@ -64,6 +83,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [prefs, setPrefsState] = useState<Prefs>(DEFAULT_PREFS);
   const [tick, setTick] = useState(0);
+  const [hasPin, setHasPin] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [pinPrompt, setPinPrompt] = useState<PinPrompt>(null);
+  const wrong = useRef(0);
   const scheme = useColorScheme();
 
   // The language is read by tr() during render, so it is set before the children render.
@@ -72,21 +95,73 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const [s, p] = await Promise.all([readJson<SessionDto>(SESSION_KEY), readJson<Partial<Prefs>>(PREFS_KEY)]);
+      const [s, p, pin] = await Promise.all([
+        readJson<SessionDto>(SESSION_KEY),
+        readJson<Partial<Prefs>>(PREFS_KEY),
+        SecureStore.getItemAsync(PIN_KEY).catch(() => null),
+      ]);
       if (p) setPrefsState({ ...DEFAULT_PREFS, ...p });
+      setHasPin(!!pin);
       if (s && new Date(s.expiresAt).getTime() > Date.now()) {
         api.token = s.token;
         setSession(s);
+        // Someone's own account opens with their code; test accounts and guests have nothing to protect.
+        if (pin && !s.guest) setLocked(true);
       }
       setReady(true);
     })();
   }, [api]);
 
+  // Locks again after a while in the background. Refs keep the listener current without re-subscribing.
+  const lockable = useRef(false);
+  lockable.current = !!session && !session.guest && hasPin;
+  useEffect(() => {
+    let hiddenAt: number | null = null;
+    const sub = PhoneAppState.addEventListener('change', (state) => {
+      if (state === 'background') hiddenAt = Date.now();
+      else if (state === 'active' && hiddenAt !== null) {
+        if (Date.now() - hiddenAt >= LOCK_AFTER_MS && lockable.current) setLocked(true);
+        hiddenAt = null;
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
   const signOut = useCallback(async () => {
     api.token = null;
     setSession(null);
-    await writeJson(SESSION_KEY, null);
+    setLocked(false);
+    setPinPrompt(null);
+    setHasPin(false);
+    wrong.current = 0;
+    // The code belonged to this account on this phone: the next person sets their own.
+    await Promise.all([writeJson(SESSION_KEY, null), SecureStore.deleteItemAsync(PIN_KEY).catch(() => {})]);
   }, [api]);
+
+  const unlock = useCallback(
+    async (pin: string): Promise<UnlockResult> => {
+      const saved = await SecureStore.getItemAsync(PIN_KEY).catch(() => null);
+      if (saved && pin === saved) {
+        wrong.current = 0;
+        setLocked(false);
+        return { ok: true, left: PIN_TRIES, signedOut: false };
+      }
+      wrong.current += 1;
+      if (wrong.current >= PIN_TRIES) {
+        await signOut();
+        return { ok: false, left: 0, signedOut: true };
+      }
+      return { ok: false, left: PIN_TRIES - wrong.current, signedOut: false };
+    },
+    [signOut],
+  );
+
+  const setPin = useCallback(async (pin: string | null) => {
+    if (pin) await SecureStore.setItemAsync(PIN_KEY, pin);
+    else await SecureStore.deleteItemAsync(PIN_KEY).catch(() => {});
+    wrong.current = 0;
+    setHasPin(!!pin);
+  }, []);
 
   useEffect(() => {
     api.onExpired = () => void signOut();
@@ -125,8 +200,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const theme = useMemo(() => makeTheme(isDark, prefs.lang), [isDark, prefs.lang]);
 
   const value = useMemo<AppState>(
-    () => ({ api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump }),
-    [api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump],
+    () => ({ api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, setPin, pinPrompt, setPinPrompt }),
+    [api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, setPin, pinPrompt],
   );
 
   return (

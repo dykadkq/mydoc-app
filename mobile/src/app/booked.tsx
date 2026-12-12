@@ -10,7 +10,7 @@ import { enableReminders } from '@/lib/reminders';
 import { useApp } from '@/state/app';
 import { Button, Card, Icon, Txt, useToast } from '@/ui/kit';
 import * as Haptics from 'expo-haptics';
-import { FadeIn, Tap, useMotion } from '@/ui/motion';
+import { FadeIn, SETTLE, Tap, useMotion } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
 export default function Booked() {
@@ -26,8 +26,9 @@ export default function Booked() {
   useEffect(() => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     if (motion === 'off') return;
-    if (motion === 'full') Animated.spring(pop, { toValue: 1, friction: 5, useNativeDriver: true }).start();
-    else Animated.timing(pop, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+    // A gentle pop for the good news: a little give at the end, no rubber-ball bounce.
+    if (motion === 'full') Animated.spring(pop, { toValue: 1, stiffness: 180, damping: 17, mass: 1, useNativeDriver: true }).start();
+    else Animated.timing(pop, { toValue: 1, duration: 200, easing: SETTLE, useNativeDriver: true }).start();
   }, [pop, motion]);
 
   const home = () => router.dismissTo('/patient');

@@ -24,6 +24,7 @@ const routes: Route[] = [
     const b = await body();
     return gw.login(b.login, b.password);
   }],
+  ['POST', /^\/auth\/guest$/, async ({ gw }) => gw.guestSession()],
   ['POST', /^\/auth\/code$/, async ({ gw, body }) => gw.requestCode((await body()).login)],
   ['POST', /^\/auth\/code\/verify$/, async ({ gw, body }) => {
     const b = await body();
