@@ -19,5 +19,7 @@ gateway/dist/
 # Build output copied in by `npm run deploy`, and Supabase CLI temp files
 gateway/supabase/functions/api/index.js
 gateway/supabase/.temp/
+# The packed app for the permanent iPhone link, rebuilt by `npm run build:link` in mobile/
+gateway/supabase/functions/app/build.ts
 # Demo videos: large files, shared separately
 media/

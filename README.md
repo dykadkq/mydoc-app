@@ -3,7 +3,7 @@
 [![Проверки](https://github.com/dykadkq/mydoc-app/actions/workflows/ci.yml/badge.svg)](https://github.com/dykadkq/mydoc-app/actions/workflows/ci.yml)
 
 **Android (GitHub):** [MyDoc.apk](https://github.com/dykadkq/mydoc-app/releases/latest/download/MyDoc.apk), исходники в этом репозитории.
-**iOS (Expo Go):** ссылка вида `exps://…on.expo.app` и QR-код появляются после `npx expo start --tunnel` в папке `mobile/` (раздел «Как открыть на iPhone»).
+**iOS (Expo Go):** `exps://gxaucmtgdtmsrueyeqyx.supabase.co/functions/v1/app`. Это постоянная ссылка, работает без компьютера разработчика (раздел «Как открыть на iPhone»).
 
 Кейс MedTech Hackathon 2026. Одно приложение на React Native + TypeScript + Expo для iOS и Android, поверх МИС MyDoc и её REST API. Своей медицинской базы нет: записи, карточки и протоколы живут в MyDoc. Приложение лежит в [mobile/](mobile/), шлюз — в [gateway/](gateway/). Первая версия на Flutter осталась в [app/](app/) для истории.
 
@@ -170,16 +170,29 @@ https://gxaucmtgdtmsrueyeqyx.supabase.co/functions/v1/api
 
 ## Как открыть на iPhone (Expo Go)
 
-Тому, кто проверяет, нужен только бесплатный **Expo Go** из App Store: ни аккаунтов, ни паролей. В приложении на первом экране выбирают «Я пациент», «Я врач» или «Руководитель клиники».
+Тому, кто проверяет, нужен только бесплатный **Expo Go** из App Store: ни аккаунтов, ни паролей. На первом экране кнопка «Войти» открывает приложение гостем, а «Войти как врач или руководитель» открывает тестовые входы сотрудников.
 
-**iPhone в той же сети Wi-Fi, что и Mac.** Без туннеля и без аккаунтов:
+**Постоянная ссылка, Mac не нужен:**
+```
+exps://gxaucmtgdtmsrueyeqyx.supabase.co/functions/v1/app
+```
+Её открывают камерой iPhone (QR) или вставляют в Expo Go. Сборку раздаёт функция Supabase `app` ([gateway/supabase/functions/app](gateway/supabase/functions/app/index.ts)): Expo Go получает от неё манифест, бандл и картинки так же, как от сервера разработки. Туннель Expo для этого не нужен, и адрес не меняется. EAS Update здесь не подходит: с мая 2026 года Expo Go открывает такие проекты только их владельцу и его команде.
+
+После изменений в приложении ссылку обновляют двумя командами:
+```bash
+cd mobile && npm run build:link
+cd ../gateway && npm run deploy:app
+```
+Первая собирает приложение обычным JavaScript (байт-код Hermes Expo Go с чужих серверов не берёт) и упаковывает его в `functions/app/build.ts`, вторая выкладывает функцию.
+
+**iPhone в той же сети Wi-Fi, что и Mac.** Для разработки, без туннеля и без аккаунтов:
 ```bash
 cd mobile
 npm run lan
 ```
 В терминале появятся QR-код и ссылка `exp://<адрес Mac в сети>:8081`. QR наводится камерой iPhone, ссылка открывается в Expo Go.
 
-**Ссылка для проверяющих из любой сети.** Нужен туннель Expo. С SDK 58 он работает только после входа в бесплатный аккаунт Expo: это один раз делает разработчик, проверяющим аккаунт не нужен. Старый туннель через ngrok больше не подключается.
+**Туннель Expo, если нужна живая перезагрузка с любого телефона.** С SDK 58 он работает только после входа в бесплатный аккаунт Expo: это один раз делает разработчик. Старый туннель через ngrok больше не подключается. Для проверяющих лучше постоянная ссылка выше: туннель иногда обрывается, а адрес после перезапуска меняется.
 ```bash
 cd mobile
 npx expo login      # один раз

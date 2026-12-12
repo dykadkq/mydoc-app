@@ -40,7 +40,8 @@
     "android": "expo start --android",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "build:apk": "expo prebuild --platform android && cd android && ./gradlew assembleRelease"
+    "build:apk": "expo prebuild --platform android && cd android && ./gradlew assembleRelease",
+    "build:link": "node scripts/build-app-link.mjs"
   },
   "private": true
 }

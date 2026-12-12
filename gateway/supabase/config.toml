@@ -6,3 +6,8 @@ project_id = "mydoc-gateway"
 # The gateway checks its own session tokens; Supabase JWT checks stay off, as on the first deploy.
 verify_jwt = false
 entrypoint = "./functions/api/index.js"
+
+[functions.app]
+# The permanent iPhone link: Expo Go fetches the app from here without any sign-in, so no JWT check.
+verify_jwt = false
+entrypoint = "./functions/app/index.ts"

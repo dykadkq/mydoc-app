@@ -12,6 +12,7 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "npx -y -p typescript@5.9 tsc -p tsconfig.json",
     "bundle": "npx -y esbuild@0.25.0 edge.ts --bundle --format=esm --platform=neutral --target=es2022 --charset=utf8 --legal-comments=none --outfile=dist/edge.js",
-    "deploy": "npm run -s bundle && cp dist/edge.js supabase/functions/api/index.js && npx -y supabase@2 functions deploy api --project-ref gxaucmtgdtmsrueyeqyx --no-verify-jwt --use-api"
+    "deploy": "npm run -s bundle && cp dist/edge.js supabase/functions/api/index.js && npx -y supabase@2 functions deploy api --project-ref gxaucmtgdtmsrueyeqyx --no-verify-jwt --use-api",
+    "deploy:app": "npx -y supabase@2 functions deploy app --project-ref gxaucmtgdtmsrueyeqyx --no-verify-jwt --use-api"
   }
 }
