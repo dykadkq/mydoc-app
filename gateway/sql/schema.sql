@@ -131,6 +131,21 @@ comment on table public.chat_messages is 'Chats of a patient with the clinic''s 
 create index if not exists chat_messages_thread on public.chat_messages (thread_id, id);
 create index if not exists chat_messages_clinic_doctor on public.chat_messages (clinic_id, doctor_id, id desc);
 
+create table if not exists public.protocols (
+  id            bigint      generated always as identity primary key,
+  clinic_id     text        not null,
+  branch_id     bigint      not null,
+  patient_id    bigint      not null,
+  doctor_id     bigint      not null,
+  journal_id    bigint      not null,
+  journal_token text,
+  template_id   text        not null,
+  details       jsonb       not null check (jsonb_typeof(details) = 'array'),
+  created_at    timestamptz not null default now()
+);
+comment on table public.protocols is 'Protocols doctors filled in the app for live clinics while MyDoc cannot store them (POST /patientseeing answers 501, checked 2026-12-12). Shown to the patient and the doctor next to MyDoc''s records; only the gateway reads and adds here.';
+create index if not exists protocols_patient on public.protocols (clinic_id, patient_id, id desc);
+
 alter table public.app_accounts enable row level security;
 alter table public.app_otp      enable row level security;
 alter table public.demo_state   enable row level security;
@@ -141,6 +156,7 @@ alter table public.reviews      enable row level security;
 alter table public.clinic_news  enable row level security;
 alter table public.guardians    enable row level security;
 alter table public.chat_messages enable row level security;
+alter table public.protocols    enable row level security;
 
 revoke all on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist from anon, authenticated, public;
 grant select, insert, update, delete on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist to service_role;
@@ -165,3 +181,8 @@ revoke all on table public.chat_messages from anon, authenticated, public;
 -- give service_role everything on a new table, so take that back first, as for the audit log.
 revoke all on table public.chat_messages from service_role;
 grant select, insert on table public.chat_messages to service_role;
+
+revoke all on table public.protocols from anon, authenticated, public;
+-- Protocols are added and read, never edited or deleted here, like the chats and the audit log.
+revoke all on table public.protocols from service_role;
+grant select, insert on table public.protocols to service_role;

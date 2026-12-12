@@ -45,13 +45,15 @@ export default function Protocol() {
     setBusy(true);
     setNotice(null);
     try {
-      const r = await api.post<{ savedTo: 'mydoc' | 'demo'; followUpDate?: string | null; followUpNotice?: boolean }>(`/doctor/clinics/${p.clinicId}/protocols`, {
+      const r = await api.post<{ savedTo: 'mydoc' | 'demo' | 'app'; followUpDate?: string | null; followUpNotice?: boolean }>(`/doctor/clinics/${p.clinicId}/protocols`, {
         appointmentId: Number(p.appointmentId),
         templateId: tpl.id,
         values,
       });
       bump();
-      toast(r.followUpDate ? tr('Протокол сохранён. Пациент получит приглашение на {0}.', dayMonth(r.followUpDate)) : tr('Протокол сохранён, пациент видит его в медкарте'));
+      // 'app': this clinic's MyDoc does not take protocols yet (501), so the gateway keeps it; the patient sees it anyway.
+      const where = r.savedTo === 'app' ? tr('Протокол сохранён в приложении: MyDoc пока не принимает протоколы.') : tr('Протокол сохранён.');
+      toast(r.followUpDate ? `${where} ${tr('Пациент получит приглашение на {0}.', dayMonth(r.followUpDate))}` : `${where} ${tr('Пациент видит его в медкарте.')}`);
       router.back();
     } catch (e) {
       if (e instanceof ApiError && e.status === 501) setNotice(`${tr('MyDoc пока не принимает протоколы')}. ${tr(e.message)}`);

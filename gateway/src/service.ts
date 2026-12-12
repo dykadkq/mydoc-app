@@ -5,6 +5,8 @@
  */
 
 import type { MyDocApi, RawBranch, RawJournal, RawPatient, RawSeeing, RawService, RawSlot, RawSource } from './mydoc/api.ts';
+import { MyDocError } from './mydoc/api.ts';
+import type { ProtocolRow, ProtocolStore } from './protocols.ts';
 import { HttpError } from './http.ts';
 import type { Account, AccountStore, Role } from './store.ts';
 import type { MessageSender } from './sender.ts';
@@ -63,6 +65,8 @@ export type Deps = {
   guardians: GuardianStore;
   /** Patient–concierge and patient–doctor messages (MyDoc has no chat methods). */
   chats: ChatStore;
+  /** Protocols of live clinics, kept while MyDoc answers 501 to POST /patientseeing. */
+  protocols: ProtocolStore;
   sender: MessageSender;
   secret: string;
   demo: boolean;
@@ -129,7 +133,26 @@ export type VisitDto = {
   appointmentId: number | null;
   services: string[];
   sections: { title: string; text: string }[];
+  /** Kept in the app, not yet in MyDoc: its API cannot store protocols (POST /patientseeing answers 501). */
+  inApp: boolean;
 };
+
+/** Ids of protocols kept in the app start here, far above MyDoc's own record ids. */
+const KEPT_ID_BASE = 2_000_000_000;
+
+function keptToSeeing(r: ProtocolRow): RawSeeing {
+  return {
+    id: KEPT_ID_BASE + (r.id ?? 0),
+    patient_id: r.patient_id,
+    user_id: r.doctor_id,
+    create_date: Math.floor(Date.parse(r.created_at ?? '') / 1000) || 0,
+    status: 1,
+    token: r.journal_token,
+    branch_id: r.branch_id,
+    details: r.details.map((d, i) => ({ detail_id: i, group_num: d.group_num, group_name: d.group_name, data: d.data })),
+    keptInApp: true,
+  };
+}
 
 /**
  * MyDoc protocol data, as plain text for the app. The live API keeps each group as PHP serialize() output
@@ -709,6 +732,22 @@ export class Gateway {
 
   // ============ shared lookups ============
 
+  /**
+   * A patient's visit records in one clinic: MyDoc's own (status 1) and the protocols kept in the app because the
+   * clinic's MyDoc could not store them (only live clinics have such rows). If the app's table is unreachable,
+   * MyDoc's records still show.
+   */
+  private async seeings(c: ClinicRuntime, patientId: number): Promise<RawSeeing[]> {
+    const [fromMyDoc, kept] = await Promise.all([
+      c.api.patientSeeing({ patient_id: patientId }).then((list) => list.filter((v) => v.patient_id === patientId)),
+      this.deps.protocols.byPatient(c.id, patientId).catch((e) => {
+        console.error('kept protocols unavailable', e);
+        return [] as ProtocolRow[];
+      }),
+    ]);
+    return [...fromMyDoc, ...kept.map(keptToSeeing)];
+  }
+
   private async dict(c: ClinicRuntime, branchIds: number[]): Promise<Dict> {
     const branches = new Map((await c.api.branches()).map((b) => [b.id, b]));
     const services = new Map<number, RawService>();
@@ -772,6 +811,7 @@ export class Gateway {
       appointmentId: j?.id ?? null,
       services: j ? j.details.map((x) => d.services.get(x.service_id)?.name ?? `Услуга №${x.service_id}`) : heading ? [heading] : [],
       sections,
+      inApp: !!v.keptInApp,
     };
   }
 
@@ -1075,7 +1115,7 @@ export class Gateway {
     for (const [clinicId, patientId] of Object.entries(s.links)) {
       const c = this.deps.clinics.find((x) => x.id === clinicId);
       if (!c) continue;
-      const visits = (await c.api.patientSeeing({ patient_id: patientId })).filter((v) => v.patient_id === patientId);
+      const visits = await this.seeings(c, patientId);
       if (!visits.length) continue;
       const journal = await c.api.journal({ patient_id: patientId });
       const d = await this.dict(c, [...visits.map((v) => v.branch_id), ...journal.map((j) => j.branch_id)]);
@@ -1116,7 +1156,7 @@ export class Gateway {
     for (const [clinicId, patientId] of Object.entries(s.links)) {
       const c = this.deps.clinics.find((x) => x.id === clinicId);
       if (!c) continue;
-      const visits = (await c.api.patientSeeing({ patient_id: patientId })).filter((v) => v.patient_id === patientId);
+      const visits = await this.seeings(c, patientId);
       // The newest recommendation of each doctor; very old ones are not worth a reminder.
       const latest = new Map<number, { v: RawSeeing; date: string }>();
       for (const v of [...visits].sort((a, b) => b.create_date - a.create_date)) {
@@ -1352,7 +1392,7 @@ export class Gateway {
     const [p] = await c.api.patients({ id: patientId });
     if (!p) throw new HttpError(404, 'Пациент не найден.', 'not_found');
     await this.audit(s, 'card_opened', clinicId, patientId, {});
-    const visits = (await c.api.patientSeeing({ patient_id: patientId })).filter((v) => v.patient_id === patientId);
+    const visits = await this.seeings(c, patientId);
     const d = await this.dict(c, [...journal.map((j) => j.branch_id), ...visits.map((v) => v.branch_id)]);
     const today = todayLocal(this.now);
     return {
@@ -1383,20 +1423,24 @@ export class Gateway {
     if (j.rec_status !== 1) throw new HttpError(409, 'Запись отменена — протокол заполнить нельзя.', 'cancelled');
     const { details, errors } = buildDetails(t, b.values ?? {});
     if (errors.length) throw new HttpError(422, errors.join(' '), 'validation');
-    const saved = await c.api.saveProtocol({
-      branch_id: j.branch_id,
-      patient_id: j.patient_id,
-      user_id: userId,
-      journal_id: j.id,
-      journal_token: j.token ?? null,
-      template_id: t.id,
-      details,
-    });
-    await this.audit(s, 'protocol_saved', clinicId, j.patient_id, { appointmentId: j.id, templateId: t.id, savedTo: c.api.mode === 'live' ? 'mydoc' : 'demo' });
+    const body = { branch_id: j.branch_id, patient_id: j.patient_id, user_id: userId, journal_id: j.id, journal_token: j.token ?? null, template_id: t.id, details };
+    let savedTo: 'mydoc' | 'demo' | 'app' = c.api.mode === 'live' ? 'mydoc' : 'demo';
+    let saved: { id: number };
+    try {
+      saved = await c.api.saveProtocol(body);
+    } catch (e) {
+      // MyDoc answers 501 Not Implemented to POST /patientseeing: the protocol waits in the app, visible to the
+      // patient and the doctor, until MyDoc can take it. Any other failure is a real error.
+      if (!(e instanceof MyDocError && e.status === 501)) throw e;
+      const row = await this.deps.protocols.add({ clinic_id: c.id, branch_id: j.branch_id, patient_id: j.patient_id, doctor_id: userId, journal_id: j.id, journal_token: j.token ?? null, template_id: t.id, details });
+      saved = { id: KEPT_ID_BASE + (row.id ?? 0) };
+      savedTo = 'app';
+    }
+    await this.audit(s, 'protocol_saved', clinicId, j.patient_id, { appointmentId: j.id, templateId: t.id, savedTo });
     const followUpDate = typeof b.values?.next_visit === 'string' && isDate(b.values.next_visit) ? b.values.next_visit : null;
     let followUpNotice = false;
     if (followUpDate) followUpNotice = await this.tellAboutFollowUp(c, j.patient_id, s.name, followUpDate);
-    return { id: saved.id, savedTo: c.api.mode === 'live' ? 'mydoc' : 'demo', patientId: j.patient_id, followUpDate, followUpNotice };
+    return { id: saved.id, savedTo, patientId: j.patient_id, followUpDate, followUpNotice };
   }
 
   /** WhatsApp to the patient: the doctor recommends a repeat visit; the app already shows it with free times. */
@@ -1551,7 +1595,7 @@ export class Gateway {
     if (g?.status !== 'confirmed') {
       throw new HttpError(403, 'Медкарта ребёнка откроется, когда клиника подтвердит, что вы законный представитель.', g?.status === 'pending' ? 'guardian_pending' : 'guardian_required');
     }
-    const visits = (await c.api.patientSeeing({ patient_id: p.id })).filter((v) => v.patient_id === p.id);
+    const visits = await this.seeings(c, p.id);
     const journal = await c.api.journal({ patient_id: p.id });
     const d = await this.dict(c, [...visits.map((v) => v.branch_id), ...journal.map((j) => j.branch_id)]);
     await this.audit(s, 'card_opened', c.id, p.id, { by: 'guardian' });

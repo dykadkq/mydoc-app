@@ -97,6 +97,8 @@ export type Visit = {
   appointmentId: number | null;
   services: string[];
   sections: { title: string; text: string }[];
+  /** Kept in the app, not yet in MyDoc: its API cannot store protocols (POST /patientseeing answers 501). */
+  inApp?: boolean;
 };
 
 export type FollowUp = {

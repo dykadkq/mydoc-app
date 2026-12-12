@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, TODAY } from './helpers.ts';
+import { MyDocError } from '../src/mydoc/api.ts';
 
 const AKHMETOVA = '77000000002'; // doctor in both clinics, patient in "bereke"
 const KIM = '77000000004'; // doctor in "samal" only
@@ -57,6 +58,34 @@ test('protocol: validation, save, and it shows up for the patient', async () => 
   const v = visits.find((x: any) => x.appointmentId === appt.id);
   assert.ok(v, 'the new protocol is in the patient history');
   assert.deepEqual(v.sections.find((s: any) => s.title === 'Объективный статус').text, 'Общее состояние: удовлетворительное\nТемпература: 37.4 °C');
+});
+
+test('a clinic whose MyDoc cannot store protocols keeps them in the app, for the patient and the doctor', async () => {
+  const { gateway, call, login } = setup();
+  // The demo clinic answers like the live MyDoc API: POST /patientseeing gives 501 Not Implemented there.
+  const api = (gateway as any).deps.clinics.find((c: any) => c.id === 'samal').api;
+  api.saveProtocol = async () => {
+    throw new MyDocError('В MyDoc API нет метода сохранения протоколов.', 501);
+  };
+  const doc = await login('doctor', AKHMETOVA);
+  const appt = (await call('GET', `/doctor/clinics/samal/schedule?date=${TODAY}`, { token: doc })).body.appointments.find((a: any) => a.patient.id === 123);
+  const values = { complaints: 'Кашель 3 дня', state: 'удовлетворительное', temp: '37,4', diagnosis: 'ОРВИ', icd: 'J06.9', recommendations: 'Обильное питьё' };
+  const saved = await call('POST', '/doctor/clinics/samal/protocols', { token: doc, body: { appointmentId: appt.id, templateId: 'consult_general', values } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.savedTo, 'app');
+
+  const patient = await login('patient', '77000000001');
+  const v = (await call('GET', '/patient/visits', { token: patient })).body.find((x: any) => x.appointmentId === appt.id);
+  assert.ok(v, 'the patient sees the kept protocol, tied to the visit');
+  assert.equal(v.inApp, true);
+  assert.match(v.sections.map((s: any) => s.text).join('\n'), /ОРВИ/);
+
+  const card = (await call('GET', '/doctor/clinics/samal/patients/123', { token: doc })).body;
+  assert.ok(card.visits.some((x: any) => x.appointmentId === appt.id && x.inApp), 'so does the doctor, in the patient card');
+
+  // Another patient of the clinic sees nothing of it.
+  const timur = await login('patient', '87000000003');
+  assert.equal((await call('GET', '/patient/visits', { token: timur })).body.some((x: any) => x.inApp), false);
 });
 
 test('a doctor cannot write a protocol for another doctor’s visit', async () => {

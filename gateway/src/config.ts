@@ -30,6 +30,8 @@
 import { Gateway } from './service.ts';
 import { MemoryChats, SupabaseChats } from './chats.ts';
 import type { ChatStore } from './chats.ts';
+import { MemoryProtocols, SupabaseProtocols } from './protocols.ts';
+import type { ProtocolStore } from './protocols.ts';
 import type { BranchContact, ClinicRuntime } from './service.ts';
 import type { MyDocApi } from './mydoc/api.ts';
 import { RealMyDoc } from './mydoc/real.ts';
@@ -132,6 +134,7 @@ export type GatewayOptions = {
   news?: NewsStore;
   guardians?: GuardianStore;
   chats?: ChatStore;
+  protocols?: ProtocolStore;
   sender?: MessageSender;
 };
 
@@ -184,6 +187,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
   const news = opts.news ?? (creds ? new SupabaseNews(creds, opts.fetchImpl) : new MemoryNews());
   const guardians = opts.guardians ?? (creds ? new SupabaseGuardians(creds, opts.fetchImpl) : new MemoryGuardians());
   const chats = opts.chats ?? (creds ? new SupabaseChats(creds, opts.fetchImpl) : new MemoryChats());
+  const protocols = opts.protocols ?? (creds ? new SupabaseProtocols(creds, opts.fetchImpl) : new MemoryProtocols(now));
   const green =
     env.GREEN_API_INSTANCE && env.GREEN_API_TOKEN ? new GreenApiSender(env.GREEN_API_INSTANCE.trim(), env.GREEN_API_TOKEN.trim(), env.GREEN_API_URL, opts.fetchImpl) : null;
   const allow = (env.WHATSAPP_ALLOW ?? '')
@@ -212,6 +216,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     news,
     guardians,
     chats,
+    protocols,
     sender,
     secret,
     demo,

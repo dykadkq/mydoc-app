@@ -6,7 +6,7 @@ import type { Visit } from '@/api/types';
 import { tr } from '@/i18n';
 import { fullDate } from '@/lib/format';
 import { unstash } from '@/lib/stash';
-import { Button, Card, DemoBadge, Empty, Row, Screen, Txt, useToast } from '@/ui/kit';
+import { Badge, Button, Card, DemoBadge, Empty, Row, Screen, Txt, useToast } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
 import { shareVisitPdf } from '@/ui/visits';
 
@@ -45,6 +45,7 @@ export default function VisitScreen() {
             {fullDate(v.date)}
           </Txt>
           {v.demo ? <DemoBadge /> : null}
+          {v.inApp ? <Badge label={tr('Хранится в приложении')} tone="muted" /> : null}
         </Row>
         <Txt v="heading" color={t.c.primaryInk} style={{ marginTop: 4 }}>
           {v.services.length ? v.services.join(', ') : tr('Приём врача')}
@@ -56,6 +57,11 @@ export default function VisitScreen() {
           {v.clinicName}, {v.branchName}
         </Txt>
       </Card>
+      {v.inApp ? (
+        <Txt v="caption" style={{ marginTop: 10 }}>
+          {tr('Протокол хранится в приложении: MyDoc пока не принимает протоколы через API. Когда примет, протокол переедет туда.')}
+        </Txt>
+      ) : null}
       <View style={{ gap: 10, marginTop: 12 }}>
         {v.sections.map((s, i) => (
           <Card key={`${i}${s.title}`}>

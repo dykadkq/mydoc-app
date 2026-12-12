@@ -8,7 +8,7 @@ import type { Visit } from '@/api/types';
 import { tr } from '@/i18n';
 import { fullDate, relativeDay, shortFio } from '@/lib/format';
 import { stash } from '@/lib/stash';
-import { Card, Icon, Row, Txt } from '@/ui/kit';
+import { Badge, Card, Icon, Row, Txt } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
 
 export function VisitRow({ v, owner }: { v: Visit; owner?: string }) {
@@ -28,6 +28,11 @@ export function VisitRow({ v, owner }: { v: Visit; owner?: string }) {
           <Txt v="small" lines={1}>
             {relativeDay(v.date)} · {shortFio(v.doctorName)} · {v.branchName}
           </Txt>
+          {v.inApp ? (
+            <View style={{ flexDirection: 'row', marginTop: 4 }}>
+              <Badge label={tr('Хранится в приложении')} tone="muted" />
+            </View>
+          ) : null}
           {summary ? (
             <Txt v="caption" lines={2} style={{ marginTop: 4 }}>
               {summary}

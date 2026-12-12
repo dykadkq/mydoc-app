@@ -113,6 +113,8 @@ export type RawSeeing = {
   branch_id: number;
   last_update_time?: string;
   details: RawSeeingDetail[];
+  /** Not from MyDoc: a protocol the gateway keeps because MyDoc cannot store it yet (see protocols.ts). */
+  keptInApp?: boolean;
 };
 
 export type RawUser = { id: number; fullname: string; username?: string | null };
