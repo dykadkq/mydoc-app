@@ -71,6 +71,8 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
           <Stack.Screen name="notifications" />
           <Stack.Screen name="children" />
           <Stack.Screen name="contacts" />
+          <Stack.Screen name="labs" />
+          <Stack.Screen name="documents" />
           <Stack.Screen name="review" options={{ presentation: 'modal' }} />
         </Stack.Protected>
 
@@ -86,13 +88,16 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
           <Stack.Screen name="audit" />
           <Stack.Screen name="news" />
           <Stack.Screen name="guardians" />
+          <Stack.Screen name="outages" />
         </Stack.Protected>
 
         <Stack.Protected guard={!!session}>
           <Stack.Screen name="visit" />
           <Stack.Screen name="chat" />
           <Stack.Screen name="faq" />
+          <Stack.Screen name="settings" />
         </Stack.Protected>
+        <Stack.Screen name="privacy" />
       </Stack>
       </View>
       {/* The code lies over the app: the screens underneath keep their place and load while it is asked. */}

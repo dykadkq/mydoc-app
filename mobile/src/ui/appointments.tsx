@@ -1,13 +1,13 @@
 /** A visit card and the sheet with what can be done with it: move, cancel, find the way, write to the doctor. */
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 
 import { errorText } from '@/api/client';
 import type { Appointment } from '@/api/types';
 import { tr } from '@/i18n';
 import { addVisitToCalendar } from '@/lib/calendar';
-import { longDate, money, relativeDay, shortFio, untilText } from '@/lib/format';
+import { addDays, dayMonth, longDate, money, relativeDay, shortFio, untilText } from '@/lib/format';
 import { useApp } from '@/state/app';
 import { ask, Avatar, Badge, Button, Card, Divider, Icon, ListRow, Row, Sheet, statusTone, Txt, useToast } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
@@ -39,6 +39,32 @@ export function AppointmentCard({ a, onPress, nearest }: { a: Appointment; onPre
         <Pill icon="calendar-outline" text={`${relativeDay(a.date)}, ${a.timeFrom}`} strong />
         <Pill icon="location-outline" text={a.branchName} />
       </View>
+      {a.outage && !a.isPast ? <OutageNote o={a.outage} compact /> : null}
+    </Card>
+  );
+}
+
+/** The clinic marked the machine for this visit as broken: say so plainly and point at moving the visit. */
+function OutageNote({ o, compact }: { o: NonNullable<Appointment['outage']>; compact?: boolean }) {
+  const t = useTheme();
+  return (
+    <Card tone="coral" padding={12} style={{ marginTop: 12 }}>
+      <Row gap={10} align="flex-start">
+        <Icon name="construct-outline" size={18} color={t.c.coralInk} />
+        <View style={{ flex: 1 }}>
+          <Txt v="small" color={t.c.coralInk} style={{ fontWeight: '600' }}>
+            {tr('{0} не работает до {1}', tr(o.equipment), dayMonth(o.dateTo))}
+          </Txt>
+          {!compact && o.reason ? (
+            <Txt v="small" color={t.c.coralInk} style={{ marginTop: 2 }}>
+              {o.reason}
+            </Txt>
+          ) : null}
+          <Txt v="small" color={t.c.coralInk} style={{ marginTop: 2 }}>
+            {tr('Перенесите запись на другой день или отмените её')}
+          </Txt>
+        </View>
+      </Row>
     </Card>
   );
 }
@@ -98,6 +124,7 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
           <Txt v="caption">{shown.clinicName}</Txt>
         </View>
       </Row>
+      {shown.outage && !shown.isPast ? <OutageNote o={shown.outage} /> : null}
       <Card tone="primary" style={{ marginTop: 16 }} padding={14}>
         <Txt v="bodyStrong" color={t.c.primaryInk}>
           {longDate(shown.date)}, {shown.timeFrom}–{shown.timeTo}
@@ -160,10 +187,21 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
                 onPress={() =>
                   go({
                     pathname: '/doctor-page',
-                    params: { clinicId: shown.clinicId, branchId: String(shown.branchId), doctorId: String(shown.doctorId), serviceId: String(shown.services[0]?.id ?? ''), moveId: String(shown.id), date: shown.date },
+                    // With the machine broken, the calendar opens on the first day after the repair.
+                    params: {
+                      clinicId: shown.clinicId,
+                      branchId: String(shown.branchId),
+                      doctorId: String(shown.doctorId),
+                      serviceId: String(shown.services[0]?.id ?? ''),
+                      moveId: String(shown.id),
+                      date: shown.outage ? addDays(shown.outage.dateTo, 1) : shown.date,
+                    },
                   })
                 }
               />
+              {shown.outage?.phone ? (
+                <ListRow icon="call-outline" title={tr('Позвонить в клинику')} subtitle={shown.outage.phone} onPress={() => Linking.openURL(`tel:${shown.outage?.phone?.replace(/[^\d+]/g, '')}`)} />
+              ) : null}
               <Button title={tr('Отменить запись')} variant="danger" onPress={cancel} loading={busy} style={{ marginTop: 12 }} />
             </>
           ) : (

@@ -32,6 +32,10 @@ import { MemoryChats, SupabaseChats } from './chats.ts';
 import type { ChatStore } from './chats.ts';
 import { MemoryProtocols, SupabaseProtocols } from './protocols.ts';
 import type { ProtocolStore } from './protocols.ts';
+import { Dictation } from './dictation.ts';
+import type { Structurer } from './dictation.ts';
+import { MemoryOutages, SupabaseOutages } from './outages.ts';
+import type { OutageStore } from './outages.ts';
 import type { BranchContact, ClinicRuntime } from './service.ts';
 import type { MyDocApi } from './mydoc/api.ts';
 import { RealMyDoc } from './mydoc/real.ts';
@@ -39,6 +43,7 @@ import { MockMyDoc } from './mydoc/mock.ts';
 import { PersistentDemoMyDoc, SupabaseDemoStateStore } from './mydoc/persistent.ts';
 import type { DemoStateStore } from './mydoc/persistent.ts';
 import { DEMO_ACCOUNTS, DEMO_CLINICS, DEMO_CONTACTS } from './mydoc/fixtures.ts';
+import { BookingLocks } from './booking-locks.ts';
 import { MemoryStore, SupabaseStore } from './store.ts';
 import type { AccountStore } from './store.ts';
 import { MemoryWaitlist, SupabaseWaitlist } from './waitlist.ts';
@@ -55,7 +60,7 @@ import type { GuardianStore } from './guardians.ts';
 import type { AuditLog } from './audit.ts';
 import { AllowListSender, GreenApiSender, NoopSender } from './sender.ts';
 import type { MessageSender } from './sender.ts';
-import { supabaseCredsFromEnv } from './supabase.ts';
+import { Postgrest, supabaseCredsFromEnv } from './supabase.ts';
 import { hashPassword, normPhone } from './crypto.ts';
 
 export type Env = Record<string, string | undefined>;
@@ -135,6 +140,8 @@ export type GatewayOptions = {
   guardians?: GuardianStore;
   chats?: ChatStore;
   protocols?: ProtocolStore;
+  dictation?: Structurer;
+  outages?: OutageStore;
   sender?: MessageSender;
 };
 
@@ -208,6 +215,12 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
 
   const gateway = new Gateway({
     clinics,
+    bookingLocks: new BookingLocks(creds ? new Postgrest(creds, opts.fetchImpl) : undefined),
+    doctorLinks: [
+      ...extra.filter((a) => a.role === 'doctor').map((a) => a.links),
+      ...DEMO_ACCOUNTS.filter((a) => a.role === 'doctor').map((a) =>
+        Object.fromEntries(Object.entries(a.links).filter(([id]) => demoClinicIds.has(id)))),
+    ],
     store,
     waitlist,
     limits,
@@ -217,6 +230,8 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     guardians,
     chats,
     protocols,
+    dictation: opts.dictation ?? Dictation.fromKey(env.ANTHROPIC_API_KEY),
+    outages: opts.outages ?? (creds ? new SupabaseOutages(creds, opts.fetchImpl) : new MemoryOutages()),
     sender,
     secret,
     demo,

@@ -159,7 +159,7 @@ export default function Book() {
       ) : null}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 16 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
-        <Chip label={tr('Ближайшее')} sub="⚡︎" selected={day === NEAREST} onPress={() => setDay(NEAREST)} />
+        <Chip label={tr('Ближайшее')} selected={day === NEAREST} onPress={() => setDay(NEAREST)} />
         {days.map((d) => {
           const c = chipDay(d);
           return <Chip key={d} label={c.top} sub={c.bottom} selected={day === d} onPress={() => setDay(d)} />;

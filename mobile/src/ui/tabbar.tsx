@@ -30,8 +30,8 @@ export function PillTabBar({ state, emitter, navigateToTab, specs, badges = {} }
           borderRadius: 30,
           paddingHorizontal: 6,
           backgroundColor: t.c.bar,
-          shadowColor: '#2B2660',
-          shadowOpacity: t.dark ? 0.5 : 0.14,
+          shadowColor: '#000000',
+          shadowOpacity: t.dark ? 0.35 : 0.1,
           shadowRadius: 18,
           shadowOffset: { width: 0, height: 6 },
           elevation: 14,
@@ -108,7 +108,7 @@ function TabItem({ spec, focused, badge, onPress }: { spec: TabSpec; focused: bo
               justifyContent: 'center',
             }}
           >
-            <Text maxFontSizeMultiplier={1} style={[ANDROID_TEXT, { color: '#fff', fontSize: 10, fontFamily: t.font(800) }]}>{badge > 9 ? '9+' : badge}</Text>
+            <Text maxFontSizeMultiplier={1} style={[ANDROID_TEXT, { color: '#fff', fontSize: 10, fontFamily: t.font(600) }]}>{badge > 9 ? '9+' : badge}</Text>
           </View>
         ) : null}
       </View>

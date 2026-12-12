@@ -160,7 +160,8 @@ export class PersistentDemoMyDoc implements MyDocApi {
   branches(): Promise<RawBranch[]> {
     return this.read((m) => m.branches());
   }
-  patients(q: { id?: number; phone?: string; iin?: string; fio?: string; branch_id?: number }): Promise<RawPatient[]> {
+  async patients(q: { id?: number; phone?: string; iin?: string; fio?: string; branch_id?: number }, fresh = false): Promise<RawPatient[]> {
+    if (fresh) return (await this.current()).mock.patients(q);
     return this.read((m) => m.patients(q));
   }
   services(q: { branch_id?: number; id?: number }): Promise<RawService[]> {
@@ -175,7 +176,8 @@ export class PersistentDemoMyDoc implements MyDocApi {
   availability(q: { branch_id: number; service_ids: string; staff_id: number; datetime?: string }): Promise<RawAvailability> {
     return this.read((m) => m.availability(q));
   }
-  journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }): Promise<RawJournal[]> {
+  async journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }, fresh = false): Promise<RawJournal[]> {
+    if (fresh) return (await this.current()).mock.journal(q);
     return this.read((m) => m.journal(q));
   }
   patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }): Promise<RawSeeing[]> {

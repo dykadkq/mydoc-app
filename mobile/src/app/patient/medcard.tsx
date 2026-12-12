@@ -6,17 +6,17 @@ import { tr } from '@/i18n';
 import { monthYear } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { Async, Badge, Card, Empty, Icon, Screen, Section, Skeleton, Txt, type IconName } from '@/ui/kit';
+import { Async, Card, Empty, Icon, Screen, Section, Skeleton, Txt, type IconName } from '@/ui/kit';
 import { FadeIn } from '@/ui/motion';
 import { SignInCard, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 import { VisitRow } from '@/ui/visits';
 
-/** What MyDoc's API does not give yet: shown honestly as "soon" instead of being hidden. */
-const SOON: [IconName, string][] = [
-  ['flask-outline', 'Анализы'],
-  ['images-outline', 'Снимки УЗИ'],
-  ['folder-outline', 'Документы'],
+/** Sections MyDoc's API has no methods for: they open screens backed by gateway stubs, marked as such. */
+const EXTRA: [IconName, string, string][] = [
+  ['flask-outline', 'Анализы', '/labs'],
+  ['images-outline', 'Снимки УЗИ', '/documents?kind=us'],
+  ['folder-outline', 'Документы', '/documents'],
 ];
 
 export default function Medcard() {
@@ -65,15 +65,12 @@ export default function Medcard() {
             {tr('Медкарты детей')}
           </Txt>
         </Card>
-        {SOON.map(([icon, label]) => (
-          <Card key={label} padding={12} style={{ width: 128 }}>
-            <Icon name={icon} size={24} color={t.c.mist} />
-            <Txt v="label" color={t.c.slate} style={{ marginTop: 14 }}>
+        {EXTRA.map(([icon, label, href]) => (
+          <Card key={label} padding={12} style={{ width: 128 }} onPress={() => router.push(href as never)}>
+            <Icon name={icon} size={24} color={t.c.primaryInk} />
+            <Txt v="label" style={{ marginTop: 14 }}>
               {tr(label)}
             </Txt>
-            <View style={{ marginTop: 6 }}>
-              <Badge label={tr('скоро')} tone="muted" />
-            </View>
           </Card>
         ))}
       </ScrollView>

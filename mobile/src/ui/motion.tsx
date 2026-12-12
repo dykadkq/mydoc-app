@@ -55,7 +55,15 @@ AccessibilityInfo.addEventListener('reduceMotionChanged', (v) => {
   emit();
 });
 
-export const motionLevel = (): MotionLevel => (reduceMotion ? 'off' : byDevice);
+/** «Меньше движения» in Settings: the app's own switch, for people who keep the phone's setting off. */
+let calm = false;
+export function setCalmMotion(v: boolean) {
+  if (calm === v) return;
+  calm = v;
+  emit();
+}
+
+export const motionLevel = (): MotionLevel => (reduceMotion || calm ? 'off' : byDevice);
 
 export function useMotion(): MotionLevel {
   return useSyncExternalStore(

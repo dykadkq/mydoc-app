@@ -8,6 +8,7 @@ import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { tr } from '@/i18n';
+import { biometricKind, biometricLabel, checkBiometrics, type BiometricKind } from '@/lib/biometrics';
 import { clearCache } from '@/lib/cache';
 import { firstName } from '@/lib/format';
 import { PIN_TRIES, useApp } from '@/state/app';
@@ -162,18 +163,41 @@ function Overlay({ children }: { children: ReactNode }) {
 
 /** Shown over the app when it opens or comes back after a while: the code, or a fresh sign-in. */
 export function LockScreen() {
-  const { session, unlock, signOut } = useApp();
+  const { session, unlock, signOut, prefs, unlockByBiometrics } = useApp();
   const toast = useToast();
   const [error, setError] = useState<string | null>(null);
+  const [bio, setBio] = useState<BiometricKind | null>(null);
   const forgot = async () => {
     clearCache();
     await signOut();
   };
+  const byBio = async () => {
+    if (await checkBiometrics()) unlockByBiometrics();
+  };
+  // With Face ID or a fingerprint turned on in Settings, the phone asks right away; the keypad stays for a fallback.
+  useEffect(() => {
+    if (!prefs.biometrics) return;
+    let live = true;
+    void biometricKind().then((k) => {
+      if (!live) return;
+      setBio(k);
+      if (k) void byBio();
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.biometrics]);
   return (
     <Overlay>
       <PinPad
         title={tr('Введите код')}
-        subtitle={session?.name ? tr('{0}, это вы? Код вы придумали при входе.', firstName(session.name)) : undefined}
+        // «Ахметова Динара» greets Динара; a name that is not a person's («Руководитель демо-клиник») greets nobody.
+        subtitle={
+          session?.name && /^[А-ЯЁA-Z]/.test(firstName(session.name))
+            ? tr('{0}, это вы? Код вы придумали при входе.', firstName(session.name))
+            : tr('Код вы придумали при входе.')
+        }
         error={error}
         onDone={async (pin) => {
           const r = await unlock(pin);
@@ -186,7 +210,12 @@ export function LockScreen() {
           setError(tr('Неверный код. Осталось попыток: {0}', r.left));
           return false;
         }}
-        footer={<Button title={tr('Забыли код? Войти заново')} variant="ghost" size="md" onPress={() => void forgot()} />}
+        footer={
+          <View style={{ gap: 8 }}>
+            {bio ? <Button title={tr('Войти: {0}', biometricLabel(bio))} variant="tint" size="md" icon={bio === 'face' ? 'scan-outline' : 'finger-print-outline'} onPress={() => void byBio()} /> : null}
+            <Button title={tr('Забыли код? Войти заново')} variant="ghost" size="md" onPress={() => void forgot()} />
+          </View>
+        }
       />
     </Overlay>
   );

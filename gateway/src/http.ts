@@ -3,10 +3,12 @@
 export class HttpError extends Error {
   status: number;
   code: string;
-  constructor(status: number, message: string, code = 'error') {
+  details?: unknown;
+  constructor(status: number, message: string, code = 'error', details?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -26,7 +28,7 @@ export function json(data: unknown, status = 200): Response {
 
 export function errorResponse(err: unknown): Response {
   if (err instanceof HttpError) {
-    return json({ error: { code: err.code, message: err.message } }, err.status);
+    return json({ error: { code: err.code, message: err.message, details: err.details } }, err.status);
   }
   console.error('Unhandled error', err);
   return json({ error: { code: 'internal', message: 'Внутренняя ошибка шлюза. Попробуйте ещё раз.' } }, 500);

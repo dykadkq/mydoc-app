@@ -1,7 +1,7 @@
 /** Building blocks shared by every screen: text, cards, buttons, chips, avatars, states and sheets. */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -335,7 +335,7 @@ export function IconButton({
             justifyContent: 'center',
           }}
         >
-          <Text style={{ color: '#fff', fontSize: 10.5, fontFamily: t.font(800) }}>{badge > 9 ? '9+' : badge}</Text>
+          <Text style={{ color: '#fff', fontSize: 10.5, fontFamily: t.font(600) }}>{badge > 9 ? '9+' : badge}</Text>
         </View>
       ) : null}
     </Tap>
@@ -461,8 +461,9 @@ export function Field({
   error,
   right,
   style,
+  inputRef,
   ...input
-}: TextInputProps & { label?: string; error?: string | null; right?: ReactNode; style?: StyleProp<ViewStyle> }) {
+}: TextInputProps & { label?: string; error?: string | null; right?: ReactNode; style?: StyleProp<ViewStyle>; inputRef?: Ref<ComponentRef<typeof TextInput>> }) {
   const t = useTheme();
   const [focus, setFocus] = useState(false);
   return (
@@ -480,6 +481,7 @@ export function Field({
         }}
       >
         <TextInput
+          ref={inputRef}
           placeholderTextColor={t.c.mist}
           selectionColor={t.c.primary}
           maxFontSizeMultiplier={MAX_FONT_SCALE}
@@ -574,7 +576,7 @@ export function Avatar({ name, photo, size = 48, radius, tint }: { name: string;
   }
   return (
     <View style={{ width: size, height: size, borderRadius: r, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: fg, fontFamily: t.font(800), fontSize: size * 0.34 }}>{initials(name)}</Text>
+      <Text style={{ color: fg, fontFamily: t.font(600), fontSize: size * 0.34 }}>{initials(name)}</Text>
     </View>
   );
 }
@@ -632,7 +634,7 @@ export function Badge({ label, tone = 'primary', icon }: { label: string; tone?:
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', backgroundColor: bg, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4 }}>
       {icon ? <Ionicons name={icon} size={13} color={fg} /> : null}
-      <Text style={t.text('small', { color: fg, fontFamily: t.font(800), fontSize: 11.5 })}>{label}</Text>
+      <Text style={t.text('small', { color: fg, fontFamily: t.font(600), fontSize: 11.5 })}>{label}</Text>
     </View>
   );
 }

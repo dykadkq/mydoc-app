@@ -6,8 +6,11 @@
 import { createServer } from 'node:http';
 import { createGateway } from './src/config.ts';
 import { createHandler } from './src/app.ts';
+import { createRehearsal } from './src/rehearsal.ts';
+import { toRuDate } from './src/time.ts';
 
-const { gateway, ready } = createGateway(process.env);
+const rehearsal = process.argv.includes('--rehearsal') ? await createRehearsal() : null;
+const { gateway, ready } = rehearsal ?? createGateway(process.env);
 const handle = createHandler(gateway, ready);
 const port = Number(process.env.PORT ?? 8787);
 
@@ -31,4 +34,9 @@ createServer(async (req, res) => {
   await ready();
   const meta = gateway.meta();
   console.log(`MyDoc gateway on http://localhost:${port}  demo=${meta.demo}  clinics=${meta.clinics.map((c) => `${c.id}:${c.mode}`).join(', ')}`);
+  if (rehearsal) {
+    console.log(`Алия уже записана в «Самал» на ${toRuDate(rehearsal.date)} в ${rehearsal.time}.`);
+    console.log(`В «Береке» у Ахметовой выберите справку 075/у на то же время. Свободно в этот день — ${rehearsal.alternatives.map((s) => s.time).join(', ')}.`);
+    console.log('Данные вымышленные. Перезапуск команды сбросит только локальную репетицию.');
+  }
 });

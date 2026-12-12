@@ -1,16 +1,16 @@
 /** The profile shared by every role: who is signed in, settings, help and sign-out. */
 import { useRouter } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { Switch, View } from 'react-native';
+import { View } from 'react-native';
 
 import { errorText } from '@/api/client';
 import type { Me, SessionDto } from '@/api/types';
 import { tr } from '@/i18n';
 import { clearCache } from '@/lib/cache';
-import { disableReminders, enableReminders } from '@/lib/reminders';
+import { disableReminders } from '@/lib/reminders';
 import { useLoad } from '@/lib/useLoad';
-import { useApp, type ThemeChoice } from '@/state/app';
-import { ask, Avatar, Card, DemoBadge, Divider, ListRow, Row, Screen, Section, Segmented, Txt, useToast } from '@/ui/kit';
+import { useApp } from '@/state/app';
+import { ask, Avatar, Card, DemoBadge, Divider, ListRow, Row, Screen, Section, Txt, useToast } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
 
 const ROLE: Record<string, string> = { patient: 'Пациент', doctor: 'Врач', manager: 'Руководитель клиники', guest: 'Без аккаунта' };
@@ -19,7 +19,7 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
   const router = useRouter();
   const t = useTheme();
   const toast = useToast();
-  const { api, session, prefs, setPrefs, signOut, signIn, hasPin, setPin, setPinPrompt } = useApp();
+  const { api, session, signOut, signIn, hasPin, setPinPrompt } = useApp();
   const me = useLoad(() => api.get<Me>('/me'), []);
   const [switching, setSwitching] = useState(false);
 
@@ -42,17 +42,6 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
       toast(errorText(e), { error: true });
     } finally {
       setSwitching(false);
-    }
-  };
-
-  const toggleReminders = async (on: boolean) => {
-    if (on) {
-      if (!(await enableReminders())) return toast(tr('Разрешите уведомления в настройках телефона'), { error: true });
-      setPrefs({ reminders: true });
-      toast(tr('Напомним накануне в 19:00 и за 2 часа до приёма.'));
-    } else {
-      await disableReminders();
-      setPrefs({ reminders: false });
     }
   };
 
@@ -126,69 +115,25 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
       ) : null}
 
       <Section title={tr('Настройки')} />
-      <Card padding={14}>
-        <Txt v="small" style={{ marginBottom: 8 }}>
-          {tr('Язык')}
-        </Txt>
-        <Segmented
-          options={[
-            { key: 'ru', label: 'Русский' },
-            { key: 'kk', label: 'Қазақша' },
-          ]}
-          value={prefs.lang}
-          onChange={(lang) => setPrefs({ lang })}
+      <Card padding={6}>
+        <ListRow
+          icon="options-outline"
+          title={tr('Настройки')}
+          subtitle={session?.role === 'patient' ? tr('Язык, тема, размер текста, напоминания') : tr('Язык, тема, размер текста')}
+          onPress={() => router.push('/settings')}
+          tint={[t.c.primaryTint, t.c.primaryInk]}
         />
-        <Txt v="small" style={{ marginTop: 16, marginBottom: 8 }}>
-          {tr('Тема')}
-        </Txt>
-        <Segmented<ThemeChoice>
-          options={[
-            { key: 'system', label: tr('Как в системе') },
-            { key: 'light', label: tr('Светлая') },
-            { key: 'dark', label: tr('Тёмная') },
-          ]}
-          value={prefs.theme}
-          onChange={(theme) => setPrefs({ theme })}
-        />
-        {session?.role === 'patient' ? (
-          <>
-            <Divider />
-            <ListRow
-              icon="alarm-outline"
-              title={tr('Напоминания о приёме')}
-              subtitle={tr('Накануне в 19:00 и за 2 часа')}
-              right={<Switch value={prefs.reminders} onValueChange={toggleReminders} trackColor={{ true: t.c.primary, false: t.c.line }} thumbColor="#fff" />}
-            />
-          </>
+        {session && session.role !== 'guest' ? (
+          <ListRow
+            icon="keypad-outline"
+            title={tr('Код для входа')}
+            subtitle={hasPin ? tr('Включён. Нажмите, чтобы сменить') : tr('Не задан: приложение открывается без кода')}
+            onPress={() => setPinPrompt(hasPin ? 'change' : 'setup')}
+            tint={[t.c.coralTint, t.c.coralInk]}
+          />
         ) : null}
+        <ListRow icon="shield-checkmark-outline" title={tr('Политика конфиденциальности')} onPress={() => router.push('/privacy')} tint={[t.c.emeraldTint, t.c.emeraldInk]} />
       </Card>
-
-      {session && !session.guest ? (
-        <>
-          <Section title={tr('Вход в приложение')} />
-          <Card padding={6}>
-            <ListRow
-              icon="keypad-outline"
-              title={tr('Код для входа')}
-              subtitle={hasPin ? tr('Включён. Нажмите, чтобы сменить') : tr('Не задан: приложение открывается без кода')}
-              onPress={() => setPinPrompt(hasPin ? 'change' : 'setup')}
-              tint={[t.c.primaryTint, t.c.primaryInk]}
-            />
-            {hasPin ? (
-              <ListRow
-                icon="lock-open-outline"
-                title={tr('Выключить код')}
-                danger
-                onPress={async () => {
-                  if (!(await ask(tr('Выключить код для входа?'), tr('Приложение будет открываться без кода, пока вы не выйдете.'), tr('Выключить'), true))) return;
-                  await setPin(null);
-                  toast(tr('Код выключен'));
-                }}
-              />
-            ) : null}
-          </Card>
-        </>
-      ) : null}
 
       <Section title={tr('Помощь')} />
       <Card padding={6}>

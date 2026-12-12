@@ -3,7 +3,7 @@ import { View } from 'react-native';
 
 import type { Appointment, NewsItem, Visit, WaitEntry } from '@/api/types';
 import { tr } from '@/i18n';
-import { daysBetween, relativeDay, shortFio, todayYmd } from '@/lib/format';
+import { dayMonth, daysBetween, relativeDay, shortFio, todayYmd } from '@/lib/format';
 import { stash } from '@/lib/stash';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
@@ -30,6 +30,16 @@ export default function Notifications() {
     ]);
     const today = todayYmd();
     const out: Notice[] = [];
+    for (const a of upcoming.filter((x) => x.outage)) {
+      out.push({
+        key: `o${a.clinicId}${a.id}`,
+        icon: 'construct-outline',
+        tone: 'coral',
+        title: tr('{0} не работает до {1}', tr(a.outage!.equipment), dayMonth(a.outage!.dateTo)),
+        text: tr('Ваша запись {0} в {1}: перенесите её или отмените', relativeDay(a.date), a.timeFrom),
+        onPress: () => router.push('/appointments'),
+      });
+    }
     for (const a of upcoming.filter((x) => daysBetween(today, x.date) <= 1)) {
       out.push({
         key: `a${a.clinicId}${a.id}`,

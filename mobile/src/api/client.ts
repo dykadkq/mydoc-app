@@ -1,5 +1,6 @@
 /** Thin JSON client for the MyDoc gateway. The gateway already sends error messages in Russian. */
 import { tr } from '@/i18n';
+import type { BookingOverlap } from './types';
 
 /** The deployed gateway (Supabase Edge Function `api`). `EXPO_PUBLIC_GATEWAY_URL` overrides it, e.g. for a local gateway. */
 export const CLOUD_GATEWAY = 'https://gxaucmtgdtmsrueyeqyx.supabase.co/functions/v1/api';
@@ -10,6 +11,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly overlap?: BookingOverlap,
   ) {
     super(message);
   }
@@ -105,7 +107,8 @@ export class Api {
     }
     if (!res.ok) {
       const err = data?.error;
-      const e = new ApiError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? tr('Ошибка сервера ({0}).', res.status));
+      const e = new ApiError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? tr('Ошибка сервера ({0}).', res.status),
+        err?.code === 'booking_overlap' ? err.details : undefined);
       if (res.status === 401 && this.token && (e.code === 'session_expired' || e.code === 'unauthorized')) this.onExpired?.();
       throw e;
     }

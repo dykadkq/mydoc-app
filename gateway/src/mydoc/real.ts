@@ -192,8 +192,8 @@ export class RealMyDoc implements MyDocApi {
   }
 
   /** GET with cache, one retry on network/5xx/429, pagination; 404 on a list means "nothing found". */
-  private list<T>(path: string, q: Query = {}): Promise<T[]> {
-    return this.shared(this.url(path, q), TTL[path] ?? 30, async () => {
+  private list<T>(path: string, q: Query = {}, fresh = false): Promise<T[]> {
+    const load = async () => {
       const out: T[] = [];
       let query: Query = { ...q };
       for (let page = 0; page < MAX_PAGES; page++) {
@@ -211,7 +211,8 @@ export class RealMyDoc implements MyDocApi {
         else break;
       }
       return out;
-    });
+    };
+    return fresh ? load() : this.shared(this.url(path, q), TTL[path] ?? 30, load);
   }
 
   private one<T>(path: string, q: Query): Promise<T> {
@@ -263,8 +264,8 @@ export class RealMyDoc implements MyDocApi {
   branches() {
     return this.list<RawBranch>('/branches', { limit: 100 });
   }
-  patients(q: { id?: number; phone?: string; iin?: string; fio?: string; branch_id?: number }) {
-    return this.list<RawPatient>('/patients', { ...q, limit: 50 });
+  patients(q: { id?: number; phone?: string; iin?: string; fio?: string; branch_id?: number }, fresh = false) {
+    return this.list<RawPatient>('/patients', { ...q, limit: 50 }, fresh);
   }
   services(q: { branch_id?: number; id?: number }) {
     return this.list<RawService>('/services', { ...q, limit: 200 });
@@ -287,8 +288,8 @@ export class RealMyDoc implements MyDocApi {
   moveAppointment(id: number, body: MoveAppointmentBody) {
     return this.write<RawMovedAppointment>('PATCH', `/appointments/${id}`, body);
   }
-  async journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }) {
-    const rows = await this.list<RawJournal>('/journal', { ...q, limit: 100 });
+  async journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }, fresh = false) {
+    const rows = await this.list<RawJournal>('/journal', { ...q, limit: 100 }, fresh);
     return rows.map((j) => withAbsoluteTimes(j, j.day, ['timefrom', 'timeto']));
   }
   async patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }) {

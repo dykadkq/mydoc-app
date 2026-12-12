@@ -149,6 +149,11 @@ export default function Welcome() {
               onChange={(lang) => setPrefs({ lang })}
             />
           </FadeIn>
+          <Tap onPress={() => router.push('/privacy')} accessibilityRole="link" style={{ paddingVertical: 4 }}>
+            <Txt v="small" center color={t.c.slate}>
+              {tr('Политика конфиденциальности')}
+            </Txt>
+          </Tap>
         </View>
       </ScrollView>
 

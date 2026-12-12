@@ -32,6 +32,18 @@ function fake(responder: (c: Call) => { status?: number; body: unknown } | Error
 
 const ok = (Data: unknown, Pagination: unknown = null) => ({ body: { IsSuccess: true, Error: null, Data, Pagination } });
 
+test('booking validation can bypass the journal cache without adding a parameter to MyDoc', async () => {
+  let rows: { id: number }[] = [];
+  const { api, calls } = fake(() => ok(rows));
+  const filter = { master_id: 7, day: '2026-12-14' };
+  assert.deepEqual(await api.journal(filter), []);
+  rows = [{ id: 12 }];
+  assert.deepEqual(await api.journal(filter), []);
+  assert.equal((await api.journal(filter, true))[0].id, 12);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, calls[1].url);
+});
+
 test('sends the raw token (no Bearer) to the documented base URL', async () => {
   const { api, calls } = fake(() => ok([{ id: 1, name: 'Филиал' }]));
   await api.branches();

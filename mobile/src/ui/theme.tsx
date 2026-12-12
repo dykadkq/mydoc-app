@@ -124,14 +124,14 @@ export function fontFor(lang: 'ru' | 'kk', w: Weight): string {
 export type Variant = 'display' | 'title' | 'heading' | 'body' | 'bodyStrong' | 'caption' | 'small' | 'label';
 
 export const VARIANTS: Record<Variant, { size: number; weight: Weight; line?: number; spacing?: number; muted?: boolean }> = {
-  display: { size: 30, weight: 800, line: 36, spacing: -0.6 },
-  title: { size: 24, weight: 800, line: 30, spacing: -0.3 },
-  heading: { size: 18, weight: 800, line: 24, spacing: -0.2 },
+  display: { size: 30, weight: 600, line: 36, spacing: -0.6 },
+  title: { size: 24, weight: 600, line: 30, spacing: -0.3 },
+  heading: { size: 18, weight: 600, line: 24 },
   body: { size: 15, weight: 500, line: 21 },
-  bodyStrong: { size: 15.5, weight: 700, line: 21 },
+  bodyStrong: { size: 15.5, weight: 600, line: 21 },
   caption: { size: 13, weight: 500, line: 18, muted: true },
-  small: { size: 12, weight: 600, line: 16, muted: true },
-  label: { size: 14, weight: 700, line: 18 },
+  small: { size: 12, weight: 500, line: 16, muted: true },
+  label: { size: 14, weight: 600, line: 18 },
 };
 
 export type Theme = {
@@ -142,7 +142,8 @@ export type Theme = {
   text: (v: Variant, extra?: TextStyle) => TextStyle;
 };
 
-export function makeTheme(isDark: boolean, lang: 'ru' | 'kk'): Theme {
+/** `scale` is the text size the user chose in Settings, on top of the phone's own font size. */
+export function makeTheme(isDark: boolean, lang: 'ru' | 'kk', scale = 1): Theme {
   const c = isDark ? dark : light;
   const font = (w: Weight) => fontFor(lang, w);
   return {
@@ -154,8 +155,8 @@ export function makeTheme(isDark: boolean, lang: 'ru' | 'kk'): Theme {
       const s = VARIANTS[v];
       return {
         fontFamily: font(s.weight),
-        fontSize: s.size,
-        lineHeight: s.line,
+        fontSize: Math.round(s.size * scale * 2) / 2,
+        lineHeight: s.line === undefined ? undefined : Math.round(s.line * scale),
         letterSpacing: s.spacing,
         color: s.muted ? c.slate : c.graphite,
         ...ANDROID_TEXT,

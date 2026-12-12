@@ -209,7 +209,7 @@ export class MyDocError extends Error {
 export interface MyDocApi {
   readonly mode: 'live' | 'demo';
   branches(): Promise<RawBranch[]>;
-  patients(q: { id?: number; phone?: string; iin?: string; fio?: string; branch_id?: number }): Promise<RawPatient[]>;
+  patients(q: { id?: number; phone?: string; iin?: string; fio?: string; branch_id?: number }, fresh?: boolean): Promise<RawPatient[]>;
   services(q: { branch_id?: number; id?: number }): Promise<RawService[]>;
   bookingServices(q: { branch_id: number; staff_id?: number }): Promise<RawBookingServices>;
   bookingStaff(q: { branch_id: number; service_ids?: string }): Promise<RawStaff[]>;
@@ -217,7 +217,7 @@ export interface MyDocApi {
   createAppointment(body: CreateAppointmentBody): Promise<RawCreatedAppointment>;
   cancelAppointment(id: number, q: { branch_id?: number; comment?: string }): Promise<RawCancelled>;
   moveAppointment(id: number, body: MoveAppointmentBody): Promise<RawMovedAppointment>;
-  journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }): Promise<RawJournal[]>;
+  journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }, fresh?: boolean): Promise<RawJournal[]>;
   patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }): Promise<RawSeeing[]>;
   users(q: { id?: number; branch_id?: number }): Promise<RawUser[]>;
   worktime(q: { branch_id?: number; user_id?: number; day?: number }): Promise<RawWorktime[]>;

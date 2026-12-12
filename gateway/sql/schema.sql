@@ -49,6 +49,16 @@ comment on table public.waitlist is 'Patients waiting for a cancellation with a 
 create unique index if not exists waitlist_request_key on public.waitlist (phone, clinic_id, doctor_id, service_id, date);
 create index if not exists waitlist_clinic_date on public.waitlist (clinic_id, date);
 
+-- Acquire all keys in one INSERT. No names, phones or appointment data are stored here.
+create table if not exists public.booking_locks (
+  key         text        primary key check (key ~ '^[0-9a-f]{64}$'),
+  owner       uuid        not null,
+  expires_at  timestamptz not null default now() + interval '2 minutes'
+);
+alter table public.booking_locks enable row level security;
+revoke all on table public.booking_locks from anon, authenticated, public, service_role;
+grant select, insert, delete on table public.booking_locks to service_role;
+
 -- Sign-in limits shared by every gateway isolate. Keys are SHA-256 hashes: no phone numbers or e-mails here.
 create table if not exists public.rate_limits (
   key         text        primary key check (key ~ '^[0-9a-f]{64}$'),
@@ -146,6 +156,24 @@ create table if not exists public.protocols (
 comment on table public.protocols is 'Protocols doctors filled in the app for live clinics while MyDoc cannot store them (POST /patientseeing answers 501, checked 2026-12-12). Shown to the patient and the doctor next to MyDoc''s records; only the gateway reads and adds here.';
 create index if not exists protocols_patient on public.protocols (clinic_id, patient_id, id desc);
 
+create table if not exists public.outages (
+  id           bigint      generated always as identity primary key,
+  clinic_id    text        not null,
+  branch_id    bigint      not null,
+  equipment    text        not null check (char_length(equipment) between 3 and 80),
+  service_ids  bigint[]    not null check (cardinality(service_ids) between 1 and 200),
+  date_from    date        not null,
+  date_to      date        not null check (date_to >= date_from),
+  reason       text        not null default '' check (char_length(reason) <= 300),
+  author_name  text        not null default '',
+  affected     integer     not null default 0,
+  notified     integer     not null default 0,
+  created_at   timestamptz not null default now(),
+  resolved_at  timestamptz
+);
+comment on table public.outages is 'Broken equipment per branch (MyDoc has no equipment, so a machine is a set of services). Patients booked on it in the window are told; new bookings on those services and days are refused until resolved_at is set. No patient data here.';
+create index if not exists outages_open on public.outages (clinic_id, date_to) where resolved_at is null;
+
 alter table public.app_accounts enable row level security;
 alter table public.app_otp      enable row level security;
 alter table public.demo_state   enable row level security;
@@ -157,6 +185,7 @@ alter table public.clinic_news  enable row level security;
 alter table public.guardians    enable row level security;
 alter table public.chat_messages enable row level security;
 alter table public.protocols    enable row level security;
+alter table public.outages      enable row level security;
 
 revoke all on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist from anon, authenticated, public;
 grant select, insert, update, delete on table public.app_accounts, public.app_otp, public.demo_state, public.waitlist to service_role;
@@ -186,3 +215,9 @@ revoke all on table public.protocols from anon, authenticated, public;
 -- Protocols are added and read, never edited or deleted here, like the chats and the audit log.
 revoke all on table public.protocols from service_role;
 grant select, insert on table public.protocols to service_role;
+
+revoke all on table public.outages from anon, authenticated, public;
+-- An outage is announced and later closed; closing touches only resolved_at.
+revoke all on table public.outages from service_role;
+grant select, insert on table public.outages to service_role;
+grant update (resolved_at) on table public.outages to service_role;

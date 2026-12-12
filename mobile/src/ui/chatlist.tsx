@@ -99,7 +99,7 @@ function ThreadRow({ th, first }: { th: ChatThread; first: boolean }) {
         <Txt v="small" lines={1}>
           {th.subtitle}
         </Txt>
-        <Txt v="caption" lines={1} color={unread ? t.c.graphite : t.c.slate} style={unread ? { fontFamily: t.font(700) } : undefined}>
+        <Txt v="caption" lines={1} color={unread ? t.c.graphite : t.c.slate} style={unread ? { fontFamily: t.font(600) } : undefined}>
           {th.last ? `${th.last.mine ? `${tr('Вы')}: ` : ''}${th.last.text}` : th.kind === 'concierge' ? tr('Задайте вопрос клинике') : tr('Напишите первым')}
         </Txt>
       </View>

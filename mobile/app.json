@@ -30,6 +30,12 @@
       "expo-font",
       "expo-sharing",
       [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "MyDoc открывается по Face ID вместо кода для входа."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#6B5FD3"

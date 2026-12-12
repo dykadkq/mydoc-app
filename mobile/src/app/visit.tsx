@@ -65,7 +65,7 @@ export default function VisitScreen() {
       <View style={{ gap: 10, marginTop: 12 }}>
         {v.sections.map((s, i) => (
           <Card key={`${i}${s.title}`}>
-            <Txt v="small" color={t.c.primaryInk} style={{ textTransform: 'uppercase', letterSpacing: 0.4 }}>
+            <Txt v="small" color={t.c.primaryInk}>
               {s.title}
             </Txt>
             <Txt v="body" style={{ marginTop: 6 }} selectable>

@@ -27,7 +27,7 @@ export default function Review() {
     setBusy(true);
     try {
       await api.post(`/patient/clinics/${p.clinicId}/appointments/${p.id}/review`, { rating, tags: tags.filter((x) => (pool as readonly string[]).includes(x)), comment: comment.trim() });
-      toast(tr('Спасибо! Отзыв увидит руководитель клиники, без вашего имени.'));
+      toast(tr('Спасибо, отзыв увидит руководитель клиники, без вашего имени.'));
       bump();
       router.back();
     } catch (e) {

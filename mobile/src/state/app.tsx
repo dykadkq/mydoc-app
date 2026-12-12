@@ -6,13 +6,27 @@ import { AppState as PhoneAppState, useColorScheme } from 'react-native';
 import { Api } from '@/api/client';
 import type { Meta, SessionDto } from '@/api/types';
 import { setLang, type Lang } from '@/i18n';
+import { setCalmMotion } from '@/ui/motion';
 import { makeTheme, ThemeContext } from '@/ui/theme';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
-export type Prefs = { lang: Lang; theme: ThemeChoice; reminders: boolean };
+export type TextSize = 'normal' | 'large' | 'xl';
+export type Prefs = {
+  lang: Lang;
+  theme: ThemeChoice;
+  reminders: boolean;
+  textSize: TextSize;
+  /** Fewer animations than the phone would get by default, on top of the system's own «reduce motion». */
+  calm: boolean;
+  /** Minutes in the background before the code is asked again; 0 asks every time. */
+  lockAfter: 0 | 1 | 2 | 5;
+  /** Face ID or a fingerprint instead of typing the code. */
+  biometrics: boolean;
+};
 
 // Reminders start off: they need the phone's permission, asked when the user turns them on.
-const DEFAULT_PREFS: Prefs = { lang: 'ru', theme: 'system', reminders: false };
+const DEFAULT_PREFS: Prefs = { lang: 'ru', theme: 'system', reminders: false, textSize: 'normal', calm: false, lockAfter: 2, biometrics: false };
+export const TEXT_SCALE: Record<TextSize, number> = { normal: 1, large: 1.12, xl: 1.25 };
 const SESSION_KEY = 'mydoc.session';
 const PREFS_KEY = 'mydoc.prefs';
 /**
@@ -20,8 +34,6 @@ const PREFS_KEY = 'mydoc.prefs';
  * Keystore) and is never sent anywhere: it unlocks the session already on the phone, the gateway knows nothing of it.
  */
 const PIN_KEY = 'mydoc.pin';
-/** Back from the background after this long, the app asks for the code again. */
-const LOCK_AFTER_MS = 2 * 60_000;
 /** Wrong codes in a row before the app signs out; the way back is a WhatsApp code or the password. */
 export const PIN_TRIES = 5;
 
@@ -45,6 +57,8 @@ type AppState = {
   hasPin: boolean;
   locked: boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
+  /** Face ID or a fingerprint passed: opens the app without the code. */
+  unlockByBiometrics: () => void;
   setPin: (pin: string | null) => Promise<void>;
   pinPrompt: PinPrompt;
   setPinPrompt: (p: PinPrompt) => void;
@@ -105,8 +119,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (s && new Date(s.expiresAt).getTime() > Date.now()) {
         api.token = s.token;
         setSession(s);
-        // Someone's own account opens with their code; test accounts and guests have nothing to protect.
-        if (pin && !s.guest) setLocked(true);
+        // Any account with a code opens with it, test accounts too (the jury tries the code on them); a guest has none.
+        if (pin && s.role !== 'guest') setLocked(true);
       }
       setReady(true);
     })();
@@ -114,13 +128,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Locks again after a while in the background. Refs keep the listener current without re-subscribing.
   const lockable = useRef(false);
-  lockable.current = !!session && !session.guest && hasPin;
+  lockable.current = !!session && session.role !== 'guest' && hasPin;
+  const lockAfterMs = useRef(DEFAULT_PREFS.lockAfter * 60_000);
+  lockAfterMs.current = prefs.lockAfter * 60_000;
   useEffect(() => {
     let hiddenAt: number | null = null;
     const sub = PhoneAppState.addEventListener('change', (state) => {
       if (state === 'background') hiddenAt = Date.now();
       else if (state === 'active' && hiddenAt !== null) {
-        if (Date.now() - hiddenAt >= LOCK_AFTER_MS && lockable.current) setLocked(true);
+        if (Date.now() - hiddenAt >= lockAfterMs.current && lockable.current) setLocked(true);
         hiddenAt = null;
       }
     });
@@ -155,6 +171,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [signOut],
   );
+
+  const unlockByBiometrics = useCallback(() => {
+    wrong.current = 0;
+    setLocked(false);
+  }, []);
 
   const setPin = useCallback(async (pin: string | null) => {
     if (pin) await SecureStore.setItemAsync(PIN_KEY, pin);
@@ -197,11 +218,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const bump = useCallback(() => setTick((t) => t + 1), []);
 
   const isDark = prefs.theme === 'system' ? scheme === 'dark' : prefs.theme === 'dark';
-  const theme = useMemo(() => makeTheme(isDark, prefs.lang), [isDark, prefs.lang]);
+  const theme = useMemo(() => makeTheme(isDark, prefs.lang, TEXT_SCALE[prefs.textSize] ?? 1), [isDark, prefs.lang, prefs.textSize]);
+  useEffect(() => setCalmMotion(prefs.calm), [prefs.calm]);
 
   const value = useMemo<AppState>(
-    () => ({ api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, setPin, pinPrompt, setPinPrompt }),
-    [api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, setPin, pinPrompt],
+    () => ({ api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, unlockByBiometrics, setPin, pinPrompt, setPinPrompt }),
+    [api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, unlockByBiometrics, setPin, pinPrompt],
   );
 
   return (

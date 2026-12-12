@@ -213,6 +213,11 @@ export default function Login() {
 
       <Gap h={18} />
       <Button title={byCode && !codeSent ? tr('Получить код') : tr('Войти')} onPress={submit} loading={busy} />
+      <Pressable onPress={() => router.push('/privacy')} accessibilityRole="link" style={{ marginTop: 12, paddingVertical: 4 }}>
+        <Txt v="small" center>
+          {tr('Входя, вы соглашаетесь с')} <Txt v="small" color={t.c.primaryInk}>{tr('политикой конфиденциальности')}</Txt>
+        </Txt>
+      </Pressable>
       {!byCode ? (
         <Pressable onPress={() => setByCode(true)} style={{ alignSelf: 'center', marginTop: 14 }} hitSlop={8}>
           <Txt v="label" color={t.c.primaryInk}>

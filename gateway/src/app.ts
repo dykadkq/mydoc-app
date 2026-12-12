@@ -73,30 +73,34 @@ const routes: Route[] = [
 
   // ---- patient ----
   ['GET', /^\/patient\/clinics$/, async ({ gw, session }) => gw.patientClinics(await session())],
+  ['GET', /^\/patient\/labs$/, async ({ gw, session }) => gw.patientLabs(await session())],
+  ['GET', /^\/patient\/documents$/, async ({ gw, session }) => gw.patientDocuments(await session())],
   ['GET', /^\/patient\/appointments$/, async ({ gw, url, session }) =>
     gw.patientAppointments(await session(), url.searchParams.get('scope') === 'past' ? 'past' : 'upcoming')],
-  ['POST', /^\/patient\/clinics\/([\w-]+)\/appointments$/, async ({ gw, p, req, body, session }) => {
+  ['POST', /^\/patient\/clinics\/([\w-]+)\/appointments(\/check)?$/, async ({ gw, p, req, body, session }) => {
     const s = await session();
     const b = await body();
-    return gw.book(
-      s,
-      p[0],
-      {
-        branchId: int(b, 'branchId')!,
-        serviceId: int(b, 'serviceId')!,
-        doctorId: int(b, 'doctorId')!,
-        date: str(b, 'date', { required: true }),
-        time: str(b, 'time', { required: true }),
-        patientId: int(b, 'patientId', false),
-      },
-      req.headers.get('idempotency-key'),
-    );
+    const when = {
+      date: str(b, 'date', { required: true }),
+      time: str(b, 'time', { required: true }),
+      travelMin: b.travelMin === 0 ? 0 : int(b, 'travelMin', false),
+    };
+    const moveId = p[1] ? int(b, 'moveId', false) : undefined;
+    if (moveId) return gw.previewBooking(s, p[0], { ...when, moveId, doctorId: int(b, 'doctorId', false) });
+    const booking = {
+      ...when, branchId: int(b, 'branchId')!, serviceId: int(b, 'serviceId')!,
+      doctorId: int(b, 'doctorId')!, patientId: int(b, 'patientId', false),
+    };
+    return p[1] ? gw.previewBooking(s, p[0], booking) : gw.book(s, p[0], booking, req.headers.get('idempotency-key'));
   }],
   ['DELETE', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)$/, async ({ gw, p, session }) => gw.cancelByPatient(await session(), p[0], n(p[1]))],
   ['PATCH', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)$/, async ({ gw, p, body, session }) => {
     const s = await session();
     const b = await body();
-    return gw.moveByPatient(s, p[0], n(p[1]), { date: str(b, 'date', { required: true }), time: str(b, 'time', { required: true }), doctorId: int(b, 'doctorId', false) });
+    return gw.moveByPatient(s, p[0], n(p[1]), {
+      date: str(b, 'date', { required: true }), time: str(b, 'time', { required: true }),
+      doctorId: int(b, 'doctorId', false), travelMin: b.travelMin === 0 ? 0 : int(b, 'travelMin', false),
+    });
   }],
   ['POST', /^\/patient\/clinics\/([\w-]+)\/appointments\/(\d+)\/review$/, async ({ gw, p, body, session }) => {
     const s = await session();
@@ -133,6 +137,11 @@ const routes: Route[] = [
     if (s.role !== 'doctor') throw new HttpError(403, 'Доступно в режиме врача.', 'forbidden');
     return gw.templates();
   }],
+  ['POST', /^\/doctor\/clinics\/([\w-]+)\/protocols\/draft$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    const b = await body();
+    return gw.draftProtocol(s, p[0], { appointmentId: int(b, 'appointmentId')!, templateId: str(b, 'templateId', { required: true }), text: str(b, 'text', { required: true, max: 6000 }) });
+  }],
   ['POST', /^\/doctor\/clinics\/([\w-]+)\/protocols$/, async ({ gw, p, body, session }) => {
     const s = await session();
     const b = await body();
@@ -163,6 +172,20 @@ const routes: Route[] = [
     const b = await body();
     return gw.decideGuardian(s, p[0], n(p[1]), b.decision);
   }],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/outages$/, async ({ gw, p, session }) => gw.clinicOutages(await session(), p[0])],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/outages\/equipment$/, async ({ gw, p, url, session }) =>
+    gw.outageEquipment(await session(), p[0], int(url.searchParams, 'branchId')!)],
+  ['POST', /^\/manager\/clinics\/([\w-]+)\/outages(\/preview)?$/, async ({ gw, p, body, session }) => {
+    const s = await session();
+    const b = await body();
+    const ids = Array.isArray(b.serviceIds) ? b.serviceIds.map(Number).filter((x: number) => Number.isInteger(x) && x > 0).slice(0, 200) : [];
+    const input = {
+      branchId: int(b, 'branchId')!, equipment: str(b, 'equipment', { required: true, max: 80 }), serviceIds: ids,
+      dateFrom: str(b, 'dateFrom', { required: true }), dateTo: str(b, 'dateTo', { required: true }), reason: str(b, 'reason', { max: 300 }),
+    };
+    return p[1] ? gw.outagePreview(s, p[0], input) : gw.announceOutage(s, p[0], input);
+  }],
+  ['DELETE', /^\/manager\/clinics\/([\w-]+)\/outages\/(\d+)$/, async ({ gw, p, session }) => gw.resolveOutage(await session(), p[0], n(p[1]))],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/news$/, async ({ gw, p, session }) => gw.clinicNews(await session(), p[0])],
   ['POST', /^\/manager\/clinics\/([\w-]+)\/news$/, async ({ gw, p, body, session }) => {
     const s = await session();

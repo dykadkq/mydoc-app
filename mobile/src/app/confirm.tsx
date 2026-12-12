@@ -1,8 +1,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 
-import { errorText, idempotencyKey } from '@/api/client';
+import { ApiError, errorText, idempotencyKey } from '@/api/client';
 import type { Appointment, BookResult, Child } from '@/api/types';
 import { tr } from '@/i18n';
 import { clearCache } from '@/lib/cache';
@@ -10,7 +10,7 @@ import { getClinics } from '@/lib/catalog';
 import { firstName, longDate, money, years } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { Avatar, Button, Card, Chip, Divider, Icon, Row, Screen, Section, Txt, useToast } from '@/ui/kit';
+import { Avatar, Button, Card, Chip, Divider, Icon, Row, Screen, Section, TimeChip, Txt, useToast } from '@/ui/kit';
 import { SIGN_IN_HREF, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 
@@ -35,12 +35,41 @@ export default function Confirm() {
   const router = useRouter();
   const t = useTheme();
   const toast = useToast();
-  const { api, signIn, bump } = useApp();
+  const { api, signIn, bump, session } = useApp();
   const guest = useIsGuest();
   const [forWhom, setForWhom] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const key = useRef(idempotencyKey());
   const moving = !!p.moveId;
+  const [{ date, time }, setSlot] = useState({ date: p.date, time: p.time });
+  const [travelMin, setTravelMin] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const path = `/patient/clinics/${p.clinicId}/appointments`;
+  const choice = useMemo(() => ({
+    date, time, travelMin, doctorId: Number(p.doctorId),
+    ...(p.moveId ? { moveId: Number(p.moveId) } : {
+      branchId: Number(p.branchId), serviceId: Number(p.serviceId), ...(forWhom ? { patientId: forWhom } : {}),
+    }),
+  }), [date, time, travelMin, p.doctorId, p.moveId, p.branchId, p.serviceId, forWhom]);
+  const [check, setCheck] = useState<{ choice: typeof choice; error?: unknown }>();
+  const checked = check?.choice === choice ? check : undefined;
+  const overlap = checked?.error instanceof ApiError ? checked.error.overlap : undefined;
+  const suggestions = overlap?.alternatives ?? [];
+
+  useEffect(() => {
+    key.current = idempotencyKey();
+  }, [choice, path]);
+
+  useEffect(() => {
+    if (guest) return;
+    let current = true;
+    setCheck(undefined);
+    api.post(`${path}/check`, choice).then(
+      () => { if (current) setCheck({ choice }); },
+      (error) => { if (current) setCheck({ choice, error }); },
+    );
+    return () => { current = false; };
+  }, [api, path, guest, choice, session?.token, retry]);
 
   const extra = useLoad(
     async () => {
@@ -57,15 +86,15 @@ export default function Confirm() {
       router.push(SIGN_IN_HREF);
       return;
     }
+    if (busy || !checked || checked.error) return;
     setBusy(true);
     try {
       let a: Appointment;
       if (moving) {
-        a = await api.patch<Appointment>(`/patient/clinics/${p.clinicId}/appointments/${p.moveId}`, { date: p.date, time: p.time, doctorId: Number(p.doctorId) });
+        a = await api.patch<Appointment>(`${path}/${p.moveId}`, { date, time, travelMin, doctorId: Number(p.doctorId) });
       } else {
         const r = await api.post<BookResult>(
-          `/patient/clinics/${p.clinicId}/appointments`,
-          { branchId: Number(p.branchId), serviceId: Number(p.serviceId), doctorId: Number(p.doctorId), date: p.date, time: p.time, ...(forWhom ? { patientId: forWhom } : {}) },
+          path, choice,
           { 'Idempotency-Key': key.current },
         );
         // A first visit to a new clinic creates a card there: the gateway sends a session that knows it.
@@ -92,19 +121,34 @@ export default function Confirm() {
         },
       });
     } catch (e) {
-      toast(errorText(e), { error: true });
+      if (e instanceof ApiError && e.overlap) setCheck({ choice, error: e });
+      else toast(errorText(e), { error: true });
       // The time may have just been taken: let the next try ask afresh.
       clearCache('slots:');
-      key.current = idempotencyKey();
+      if (e instanceof ApiError && !e.isNetwork) key.current = idempotencyKey();
     } finally {
       setBusy(false);
     }
   };
 
   const noCard = extra.data?.clinic && extra.data.clinic.hasCard === false;
+  const anotherTime = () => {
+    clearCache('slots:');
+    router.replace({ pathname: '/doctor-page', params: {
+      clinicId: p.clinicId, branchId: p.branchId, doctorId: p.doctorId, serviceId: p.serviceId, date, moveId: p.moveId ?? '',
+    } });
+  };
+  const footer = overlap ? (
+    <Button title={tr('Выбрать другое время')} variant="tint" onPress={anotherTime} />
+  ) : checked?.error ? (
+    <Button title={tr('Проверить ещё раз')} onPress={() => setRetry((n) => n + 1)} />
+  ) : (
+    <Button title={!guest && !checked ? tr('Проверяем расписание…') : moving ? tr('Перенести запись') : guest ? tr('Войти и записаться') : tr('Записаться')}
+      onPress={submit} loading={busy} disabled={!guest && !checked} />
+  );
 
   return (
-    <Screen title={moving ? tr('Перенос записи') : tr('Проверьте запись')} back footer={<Button title={moving ? tr('Перенести запись') : guest ? tr('Войти и записаться') : tr('Записаться')} onPress={submit} loading={busy} />}>
+    <Screen title={moving ? tr('Перенос записи') : tr('Проверьте запись')} back footer={footer}>
       <Card padding={18}>
         <Row gap={14}>
           <Avatar name={p.doctorName} photo={p.doctorPhoto || null} size={64} radius={20} />
@@ -114,10 +158,30 @@ export default function Confirm() {
           </View>
         </Row>
         <Divider />
-        <Line icon="calendar-outline" label={tr('Когда')} value={`${longDate(p.date)}, ${p.time}`} />
+        <Line icon="calendar-outline" label={tr('Когда')} value={`${longDate(date)}, ${time}`} />
         <Line icon="location-outline" label={tr('Где')} value={[p.clinicName, p.branchName].filter(Boolean).join(', ')} />
         {p.price ? <Line icon="wallet-outline" label={tr('Стоимость')} value={money(Number(p.price))} /> : null}
       </Card>
+
+      {checked?.error ? (
+        <Card tone="amber" style={{ marginTop: 12, gap: 9 }} padding={14}>
+          <Row align="flex-start">
+            <Icon name="alert-circle-outline" size={21} color={t.c.amberInk} />
+            <Txt v="bodyStrong" color={t.c.amberInk} style={{ flex: 1 }}>{errorText(checked.error)}</Txt>
+          </Row>
+          {overlap?.clinicName ? (
+            <Txt v="caption" color={t.c.amberInk}>{overlap.clinicName} · {overlap.from}–{overlap.to}</Txt>
+          ) : null}
+          {suggestions.length ? (
+            <>
+              <Txt v="caption" color={t.c.amberInk}>{tr('Свободно у этого врача')} · {longDate(suggestions[0].date)}</Txt>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {suggestions.map((slot) => <TimeChip key={slot.date + slot.time} onTint time={slot.time} onPress={() => setSlot(slot)} />)}
+              </View>
+            </>
+          ) : null}
+        </Card>
+      ) : null}
 
       {moving ? (
         <Card tone="primary" style={{ marginTop: 12 }} padding={14}>
@@ -131,9 +195,20 @@ export default function Confirm() {
         <>
           <Section title={tr('Для кого запись')} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <Chip label={tr('Для себя')} selected={forWhom === null} onPress={() => setForWhom(null)} />
+            <Chip label={tr('Для себя')} selected={forWhom === null} onPress={() => !busy && setForWhom(null)} />
             {extra.data.children.map((c) => (
-              <Chip key={c.id} label={`${firstName(c.name)}${c.age !== null ? `, ${years(c.age)}` : ''}`} selected={forWhom === c.id} onPress={() => setForWhom(c.id)} />
+              <Chip key={c.id} label={`${firstName(c.name)}${c.age !== null ? `, ${years(c.age)}` : ''}`} selected={forWhom === c.id} onPress={() => !busy && setForWhom(c.id)} />
+            ))}
+          </View>
+        </>
+      ) : null}
+
+      {!guest ? (
+        <>
+          <Section title={tr('Дорога между филиалами')} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {[0, 15, 30].map((min) => (
+              <Chip key={min} label={min ? tr('{0} мин', min) : tr('Без запаса')} selected={travelMin === min} onPress={() => !busy && setTravelMin(min)} />
             ))}
           </View>
         </>

@@ -82,9 +82,19 @@ export type Appointment = {
   patient?: { id: number; fio: string; age: number | null };
   review?: { rating: number; tags: string[]; comment: string } | null;
   canReview?: boolean;
+  /** The machine this visit needs is broken on that day (the clinic marked an outage). */
+  outage?: { equipment: string; reason: string; dateTo: string; phone: string | null } | null;
 };
 
 export type BookResult = { appointment: Appointment; session: SessionDto | null };
+
+export type BookingOverlap = {
+  reason: 'patient' | 'travel' | 'doctor';
+  clinicName?: string;
+  from?: string;
+  to?: string;
+  alternatives: { date: string; time: string }[];
+};
 
 export type Visit = {
   id: number;
@@ -248,3 +258,8 @@ export type ChatThread = {
 };
 
 export type ChatMessage = { id: number; threadId: string; author: Role | 'system'; authorName: string; text: string; createdAt: string; mine: boolean };
+
+/** MyDoc API v1.1 has no lab or document methods: the gateway answers from stubs, marked `stub: true`. */
+export type LabItem = { name: string; value: string; unit: string; ref: string; flag: 'low' | 'high' | null };
+export type LabOrder = { id: string; clinicId: string; clinicName: string; date: string; title: string; items: LabItem[]; stub: boolean };
+export type PatientDocument = { id: string; clinicId: string; clinicName: string; date: string; kind: 'contract' | 'consent'; title: string; number: string; text: string; stub: boolean };
