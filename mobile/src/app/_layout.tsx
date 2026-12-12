@@ -88,6 +88,9 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
           <Stack.Screen name="audit" />
           <Stack.Screen name="news" />
           <Stack.Screen name="guardians" />
+        </Stack.Protected>
+
+        <Stack.Protected guard={role === 'doctor' || role === 'manager'}>
           <Stack.Screen name="outages" />
         </Stack.Protected>
 

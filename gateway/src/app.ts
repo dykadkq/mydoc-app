@@ -14,6 +14,12 @@ const n = (s: string) => {
   return v;
 };
 
+async function outageStaff(ctx: Ctx) {
+  const s = await ctx.session();
+  if (s.role !== ctx.p[0]) throw new HttpError(403, 'Нет доступа к оборудованию.', 'forbidden');
+  return s;
+}
+
 const routes: Route[] = [
   ['GET', /^\/health$/, async () => ({ ok: true })],
   ['GET', /^\/meta$/, async ({ gw }) => gw.meta()],
@@ -172,18 +178,19 @@ const routes: Route[] = [
     const b = await body();
     return gw.decideGuardian(s, p[0], n(p[1]), b.decision);
   }],
-  ['GET', /^\/manager\/clinics\/([\w-]+)\/outages$/, async ({ gw, p, session }) => gw.clinicOutages(await session(), p[0])],
-  ['GET', /^\/manager\/clinics\/([\w-]+)\/outages\/equipment$/, async ({ gw, p, url, session }) =>
-    gw.outageEquipment(await session(), p[0], int(url.searchParams, 'branchId')!)],
-  ['POST', /^\/manager\/clinics\/([\w-]+)\/outages(\/preview)?$/, async ({ gw, p, body, session }) => {
-    const s = await session();
-    const b = await body();
+  ['GET', /^\/(doctor|manager)\/clinics\/([\w-]+)\/outages$/, async (ctx) => ctx.gw.clinicOutages(await outageStaff(ctx), ctx.p[1])],
+  ['GET', /^\/(doctor|manager)\/clinics\/([\w-]+)\/outages\/equipment$/, async (ctx) =>
+    ctx.gw.outageEquipment(await outageStaff(ctx), ctx.p[1], int(ctx.url.searchParams, 'branchId')!)],
+  ['POST', /^\/(doctor|manager)\/clinics\/([\w-]+)\/outages(\/preview)?$/, async (ctx) => {
+    const { gw, p } = ctx;
+    const s = await outageStaff(ctx);
+    const b = await ctx.body();
     const ids = Array.isArray(b.serviceIds) ? b.serviceIds.map(Number).filter((x: number) => Number.isInteger(x) && x > 0).slice(0, 200) : [];
     const input = {
       branchId: int(b, 'branchId')!, equipment: str(b, 'equipment', { required: true, max: 80 }), serviceIds: ids,
       dateFrom: str(b, 'dateFrom', { required: true }), dateTo: str(b, 'dateTo', { required: true }), reason: str(b, 'reason', { max: 300 }),
     };
-    return p[1] ? gw.outagePreview(s, p[0], input) : gw.announceOutage(s, p[0], input);
+    return p[2] ? gw.outagePreview(s, p[1], input) : gw.announceOutage(s, p[1], input);
   }],
   ['DELETE', /^\/manager\/clinics\/([\w-]+)\/outages\/(\d+)$/, async ({ gw, p, session }) => gw.resolveOutage(await session(), p[0], n(p[1]))],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/news$/, async ({ gw, p, session }) => gw.clinicNews(await session(), p[0])],

@@ -36,6 +36,7 @@ export async function checkBooking(
   doctors: Record<string, number>,
   now: number,
   fresh: boolean,
+  open: (day: string) => boolean,
 ) {
   const { clinic, branchId, serviceIds, doctorId, date, time, original, travelMin = 0 } = request;
   const availability = (day: string) => clinic.api.availability({
@@ -85,7 +86,7 @@ export async function checkBooking(
   };
   let alternatives = suggestions(date, slots, busy);
   // Limit extra requests to MyDoc. A failure to look ahead must not hide the original conflict.
-  const nextDays = slots.available_dates.filter((d) => d > date && d >= today).sort().slice(0, 2);
+  const nextDays = slots.available_dates.filter((d) => d > date && d >= today && open(d)).sort().slice(0, 2);
   for (const next of nextDays) {
     if (alternatives.length) break;
     try {

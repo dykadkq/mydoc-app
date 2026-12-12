@@ -101,6 +101,7 @@ const STATUS: Record<number, [string, string]> = {
 
 type Booking = { branchId: number; serviceId: number; doctorId: number; date: string; time: string; patientId?: number; travelMin?: number };
 type Move = { date: string; time: string; doctorId?: number; travelMin?: number };
+type OutageInput = { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string };
 const MAX_LOGIN_FAILS = 5;
 const LOCK_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -893,28 +894,34 @@ export class Gateway {
   async slots(clinicId: string, branchId: number, serviceId: number, doctorId: number, date?: string) {
     if (date && !isDate(date)) throw new HttpError(400, 'Дата в формате ГГГГ-ММ-ДД.', 'validation');
     const c = this.clinic(clinicId);
-    const r = await c.api.availability({ branch_id: branchId, service_ids: String(serviceId), staff_id: doctorId, datetime: date });
+    const today = todayLocal(this.now);
+    const availability = (datetime?: string) => c.api.availability({ branch_id: branchId, service_ids: String(serviceId), staff_id: doctorId, datetime });
+    const [first, outages] = await Promise.all([availability(date), this.deps.outages.active([clinicId], today)]);
+    const open = (day: string) => day >= today && !outages.some((o) => outageHits(o, clinicId, branchId, [serviceId], day));
+    const availableDates = first.available_dates.filter(open);
+    // For “nearest”, skip the repair window. An explicitly chosen day must never silently change.
+    const r = !date && first.date && !open(first.date) && availableDates.length ? await availability(availableDates[0]) : first;
     let duration = r.min_duration ?? 0;
     if (!duration) {
       const svc = (await c.api.services({ branch_id: branchId, id: serviceId }))[0];
       duration = (svc?.duration ?? 30) * 60;
     }
-    const today = todayLocal(this.now);
+    const day = r.date && open(r.date) ? r.date : null;
     const minStart = r.date === today ? nowLocalSec(this.now) + 15 * 60 : 0;
-    const times = r.date && r.date >= today ? startTimes(r.slots, duration, minStart) : [];
+    const times = day ? startTimes(r.slots, duration, minStart) : [];
     // No time on a day the doctor still works = booked out: the app offers the waiting list there.
     let full = false;
-    if (!times.length && r.date && r.date >= today) {
+    if (!times.length && day) {
       const nowTs = Math.floor(this.now / 1000);
-      const shifts = await c.api.worktime({ user_id: doctorId, day: localDayStartTs(r.date), branch_id: branchId }).catch(() => []);
+      const shifts = await c.api.worktime({ user_id: doctorId, day: localDayStartTs(day), branch_id: branchId }).catch(() => []);
       full = shifts.some((w) => (w.user_id === doctorId || w.doc_id === doctorId) && w.time_to > nowTs + 15 * 60);
     }
     return {
-      date: r.date,
+      date: day ?? date ?? null,
       durationMin: Math.round(duration / 60),
       times,
       full,
-      availableDates: r.available_dates.filter((d) => d >= today),
+      availableDates,
     };
   }
 
@@ -938,8 +945,9 @@ export class Gateway {
     if (!isDate(date) || !isTime(time) || ![0, 15, 30].includes(travelMin ?? 0)) {
       throw new HttpError(400, 'Неверная дата или время.', 'validation');
     }
-    const outages = await this.deps.outages.active([clinic.id], todayLocal(this.now)).catch(() => [] as OutageRow[]);
-    const broken = outages.find((o) => outageHits(o, clinic.id, proposal.branchId, proposal.serviceIds, date));
+    const outages = await this.deps.outages.active([clinic.id], todayLocal(this.now));
+    const outageOn = (day: string) => outages.find((o) => outageHits(o, clinic.id, proposal.branchId, proposal.serviceIds, day));
+    const broken = outageOn(date);
     if (broken) {
       throw new HttpError(409, `${broken.equipment} в этом филиале не работает до ${toRuDate(broken.date_to)} включительно. Выберите другой день или филиал.`, 'outage');
     }
@@ -965,7 +973,7 @@ export class Gateway {
         if (!card) throw new HttpError(403, 'Карточка пациента не найдена.', 'no_card');
       }
     }
-    await checkBooking(proposal, this.deps.clinics, patients, this.linkedDoctors(clinic.id, doctorId), this.now, fresh);
+    await checkBooking(proposal, this.deps.clinics, patients, this.linkedDoctors(clinic.id, doctorId), this.now, fresh, (day) => !outageOn(day));
     return { patientId: patients[clinic.id], child, card };
   }
 
@@ -1831,19 +1839,38 @@ export class Gateway {
 
   // ============ equipment outages ============
 
-  /** The branch's services, and which of them each common machine serves, for the manager's form. */
-  async outageEquipment(s: Session, clinicId: string, branchId: number) {
+  /** Doctors can report shared machines only in branches where they are on staff. */
+  private async outageScope(s: Session, clinicId: string, branchId?: number) {
+    if (s.role === 'doctor') {
+      const { c, userId } = this.doctorIn(s, clinicId);
+      const branches = await this.doctorBranches(c, userId);
+      if (!branches.length || (branchId !== undefined && !branches.some((b) => b.id === branchId))) {
+        throw new HttpError(403, 'У вас нет доступа к этому филиалу.', 'forbidden');
+      }
+      return { c, branches };
+    }
     const c = this.managerIn(s, clinicId);
-    await this.branchScope(c, branchId);
-    const services = (await c.api.services({ branch_id: branchId })).filter((x) => x.status !== 0).map((x) => ({ id: x.id, name: x.name }));
+    const branches = await c.api.branches();
+    if (branchId !== undefined && !branches.some((b) => b.id === branchId)) throw new HttpError(404, 'Филиал не найден.', 'not_found');
+    return { c, branches };
+  }
+
+  private async outageServices(c: ClinicRuntime, branchId: number) {
+    return (await c.api.services({ branch_id: branchId }))
+      .filter((x) => x.branch_id === branchId && x.status !== 0)
+      .map((x) => ({ id: x.id, name: x.name }));
+  }
+
+  async outageEquipment(s: Session, clinicId: string, branchId: number) {
+    const { c } = await this.outageScope(s, clinicId, branchId);
+    const services = await this.outageServices(c, branchId);
     return {
       equipment: EQUIPMENT.map((e) => ({ id: e.id, name: e.name, serviceIds: services.filter((x) => e.re.test(x.name)).map((x) => x.id) })).filter((e) => e.serviceIds.length),
       services,
     };
   }
 
-  private async outageInput(c: ClinicRuntime, b: { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string }) {
-    await this.branchScope(c, b.branchId);
+  private async outageInput(c: ClinicRuntime, b: OutageInput) {
     const equipment = b.equipment.replace(/[\u0000-\u001F\u007F]/g, '').trim();
     const reason = b.reason.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
     if (equipment.length < 3 || equipment.length > 80) throw new HttpError(400, 'Название оборудования — от 3 до 80 символов.', 'validation');
@@ -1852,9 +1879,16 @@ export class Gateway {
     const today = todayLocal(this.now);
     if (b.dateTo < today) throw new HttpError(400, 'Поломка в прошлом: записи на эти дни уже прошли.', 'validation');
     if (addDays(b.dateFrom, 31) < b.dateTo) throw new HttpError(400, 'Не больше 31 дня за раз. Продлите поломку позже, если ремонт затянется.', 'validation');
-    const known = new Set((await c.api.services({ branch_id: b.branchId })).map((x) => x.id));
-    const serviceIds = [...new Set(b.serviceIds)].filter((id) => known.has(id));
-    if (!serviceIds.length) throw new HttpError(400, 'Выберите услуги, которые делают на этом оборудовании.', 'validation');
+    const known = new Set((await this.outageServices(c, b.branchId)).map((x) => x.id));
+    const serviceIds = [...new Set(b.serviceIds)];
+    if (!serviceIds.length || serviceIds.some((id) => !known.has(id))) {
+      throw new HttpError(400, 'Выберите услуги, которые делают на этом оборудовании.', 'validation');
+    }
+    const active = await this.deps.outages.active([c.id], today);
+    if (active.some((o) => o.branch_id === b.branchId && o.date_from <= b.dateTo && o.date_to >= b.dateFrom &&
+      serviceIds.some((id) => o.service_ids.includes(id)))) {
+      throw new HttpError(409, 'На эти даты поломка уже отмечена. Проверьте услуги и даты.', 'outage_exists');
+    }
     return { branchId: b.branchId, equipment, reason, serviceIds, dateFrom: b.dateFrom < today ? today : b.dateFrom, dateTo: b.dateTo };
   }
 
@@ -1872,11 +1906,13 @@ export class Gateway {
     return out.sort((a, b) => a.timefrom - b.timefrom);
   }
 
-  /** Before sending: who is booked on the broken machine. The manager sees initials, not full names. */
-  async outagePreview(s: Session, clinicId: string, b: { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string }) {
-    const c = this.managerIn(s, clinicId);
+  /** A shared machine can affect other doctors' patients. Only the manager sees an itemised preview. */
+  async outagePreview(s: Session, clinicId: string, b: OutageInput) {
+    const { c } = await this.outageScope(s, clinicId, b.branchId);
     const v = await this.outageInput(c, b);
     const visits = await this.outageVisits(c, v.branchId, v.serviceIds, v.dateFrom, v.dateTo);
+    const patients = new Set(visits.map((j) => j.patient_id)).size;
+    if (s.role === 'doctor') return { count: visits.length, patients, visits: [] };
     const d = await this.dict(c, [v.branchId]);
     const names = new Map<number, string>();
     for (const id of new Set(visits.slice(0, 50).map((j) => j.patient_id))) {
@@ -1885,7 +1921,7 @@ export class Gateway {
     }
     return {
       count: visits.length,
-      patients: new Set(visits.map((j) => j.patient_id)).size,
+      patients,
       visits: visits.slice(0, 50).map((j) => ({
         id: j.id,
         date: tsToLocalDate(j.timefrom),
@@ -1898,8 +1934,13 @@ export class Gateway {
   }
 
   /** Marks the machine broken and writes to every patient booked on it in the window, one message per patient. */
-  async announceOutage(s: Session, clinicId: string, b: { branchId: number; equipment: string; serviceIds: number[]; dateFrom: string; dateTo: string; reason: string }) {
-    const c = this.managerIn(s, clinicId);
+  async announceOutage(s: Session, clinicId: string, b: OutageInput) {
+    const { c } = await this.outageScope(s, clinicId, b.branchId);
+    // A doctor and a manager may report the same failure at the same time.
+    return this.deps.bookingLocks.run([`outage:${c.id}:${b.branchId}`], () => this.publishOutage(s, c, b));
+  }
+
+  private async publishOutage(s: Session, c: ClinicRuntime, b: OutageInput) {
     const v = await this.outageInput(c, b);
     const visits = await this.outageVisits(c, v.branchId, v.serviceIds, v.dateFrom, v.dateTo);
     const d = await this.dict(c, [v.branchId]);
@@ -1931,11 +1972,14 @@ export class Gateway {
   }
 
   async clinicOutages(s: Session, clinicId: string) {
-    const c = this.managerIn(s, clinicId);
-    const d = await this.dict(c, (await c.api.branches()).map((x) => x.id));
+    const { c, branches } = await this.outageScope(s, clinicId);
+    const names = new Map(branches.map((b) => [b.id, b.name]));
     const today = todayLocal(this.now);
-    return (await this.deps.outages.byClinic(c.id, 30)).map((o) => ({
-      id: o.id, branchId: o.branch_id, branchName: d.branches.get(o.branch_id)?.name ?? `Филиал №${o.branch_id}`, equipment: o.equipment,
+    const rows = s.role === 'doctor'
+      ? (await this.deps.outages.active([c.id], today)).filter((o) => names.has(o.branch_id))
+      : await this.deps.outages.byClinic(c.id, 30);
+    return rows.map((o) => ({
+      id: o.id, branchId: o.branch_id, branchName: names.get(o.branch_id) ?? `Филиал №${o.branch_id}`, equipment: o.equipment,
       dateFrom: o.date_from, dateTo: o.date_to, reason: o.reason, affected: o.affected, notified: o.notified,
       active: !o.resolved_at && o.date_to >= today, resolvedAt: o.resolved_at, createdAt: o.created_at, author: o.author_name,
     }));
