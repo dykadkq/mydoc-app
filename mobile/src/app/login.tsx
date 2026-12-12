@@ -20,10 +20,15 @@ export default function Login() {
   const t = useTheme();
   const toast = useToast();
   const { api, signIn, meta, loadMeta, hasPin, setPinPrompt } = useApp();
-  // Profile → «Войти в аккаунт» opens straight on the WhatsApp code: patients rarely have a password here.
-  const { via } = useLocalSearchParams<{ via?: string }>();
+  // `as`: the way in the person chose: «Войти в кабинет» (patient), «Войти как врач», «Войти как руководитель».
+  // Each opens on the WhatsApp code; a password stays one tap away for those who have one.
+  const params = useLocalSearchParams<{ via?: string; as?: string }>();
+  const as = params.as === 'patient' || params.as === 'doctor' || params.as === 'manager' ? params.as : undefined;
+  const staffEntry = as === 'doctor' || as === 'manager';
+  // Patients have no password to type: only the WhatsApp code. Passwords stay for staff and the quick test logins.
+  const patientEntry = as === 'patient';
   const [email, setEmail] = useState(false);
-  const [byCode, setByCode] = useState(via === 'code');
+  const [byCode, setByCode] = useState(params.via === 'code' || !!as);
   const [codeSent, setCodeSent] = useState(false);
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -60,12 +65,12 @@ export default function Login() {
     }
   };
 
-  const finish = async (s: SessionDto) => {
+  const finish = async (s: SessionDto, knownTest?: boolean) => {
     // Someone may come here from a test account: its records must not flash on the screens of the real one.
     clearCache();
     // Test accounts are for looking around: no code of their own, and Profile keeps the way to a real account.
     const digits = (x: string) => x.replace(/\D/g, '').slice(-10);
-    const test = (meta?.demo ? meta.demoAccounts : []).some((a) =>
+    const test = knownTest ?? (meta?.demo ? meta.demoAccounts : []).some((a) =>
       value.includes('@') ? a.email?.toLowerCase() === value.toLowerCase() : digits(a.phone) === digits(value),
     );
     await signIn(test ? { ...s, guest: true } : s);
@@ -79,7 +84,7 @@ export default function Login() {
     if (p) return setError(p);
     if (byCode && !codeSent) {
       return run(async () => {
-        const r = await api.post<{ sent: boolean; demoCode?: string }>('/auth/code', { login: value });
+        const r = await api.post<{ sent: boolean; demoCode?: string }>('/auth/code', { login: value, as });
         setCodeSent(true);
         if (r.demoCode) {
           setCode(r.demoCode);
@@ -92,18 +97,23 @@ export default function Login() {
     if (byCode) {
       if (code.trim().length < 6) return setError(tr('Введите код из WhatsApp.'));
       return run(async () => {
-        const r = await api.post<SessionDto | { register: true; ticket: string; phone: string }>('/auth/code/verify', { login: value, code: code.trim() });
+        const r = await api.post<SessionDto | { register: true; ticket: string; phone: string }>('/auth/code/verify', { login: value, code: code.trim(), as });
         // A number nobody knows yet: the code proved it, now the short registration form.
         if ('register' in r) router.replace({ pathname: '/register', params: { key: stash({ ticket: r.ticket, phone: r.phone }) } });
         else await finish(r);
       });
     }
     if (!password) return setError(tr('Введите пароль.'));
-    return run(async () => finish(await api.post<SessionDto>('/auth/login', { login: value, password })));
+    return run(async () => finish(await api.post<SessionDto>('/auth/login', { login: value, password, as })));
   };
 
   /** Staff demo logins fill the e-mail, patients the phone: both ways get shown. */
   const fillDemo = (a: DemoAccount) => {
+    // «Вход в кабинет» has no password field: a test patient goes straight in.
+    if (patientEntry) {
+      void run(async () => finish(await api.post<SessionDto>('/auth/login', { login: a.phone, password: a.password, as }), true));
+      return;
+    }
     setEmail(!!a.email);
     setByCode(false);
     setCodeSent(false);
@@ -112,32 +122,43 @@ export default function Login() {
     setPassword(a.password);
   };
 
-  const demo = meta?.demo ? meta.demoAccounts : [];
+  const demo = (meta?.demo ? meta.demoAccounts : []).filter((a) => !as || a.role === as);
+  const title = as === 'patient' ? tr('Вход в кабинет') : as === 'doctor' ? tr('Вход для врача') : as === 'manager' ? tr('Вход для руководителя') : tr('Вход');
+  const lead =
+    as === 'patient'
+      ? tr('По номеру телефона и коду из WhatsApp. Если номера ещё нет в приложении, сразу после кода предложим зарегистрироваться.')
+      : staffEntry
+        ? tr('Номер телефона, который указан в клинике. Код придёт в WhatsApp.')
+        : tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте. Нет аккаунта? Войдите по коду из WhatsApp, и регистрация займёт минуту.');
 
   return (
     <Screen back keyboard>
       <BrandMark size={52} />
       <Txt v="display" style={{ marginTop: 18 }}>
-        {tr('Вход')}
+        {title}
       </Txt>
       <Txt v="caption" style={{ marginTop: 6, fontSize: 14.5, lineHeight: 20 }}>
-        {tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте. Нет аккаунта? Войдите по коду из WhatsApp, и регистрация займёт минуту.')}
+        {lead}
       </Txt>
       <Gap h={22} />
 
-      <Segmented
-        options={[
-          { key: 'password', label: tr('Пароль') },
-          { key: 'code', label: tr('Код в WhatsApp') },
-        ]}
-        value={byCode ? 'code' : 'password'}
-        onChange={(k) => {
-          setByCode(k === 'code');
-          setCodeSent(false);
-          setError(null);
-        }}
-      />
-      <Gap h={16} />
+      {patientEntry ? null : (
+        <>
+          <Segmented
+            options={[
+              { key: 'code', label: tr('Код в WhatsApp') },
+              { key: 'password', label: tr('Пароль') },
+            ]}
+            value={byCode ? 'code' : 'password'}
+            onChange={(k) => {
+              setByCode(k === 'code');
+              setCodeSent(false);
+              setError(null);
+            }}
+          />
+          <Gap h={16} />
+        </>
+      )}
 
       <Field
         key={email ? 'email' : 'phone'}
@@ -154,20 +175,23 @@ export default function Login() {
         textContentType={email ? 'emailAddress' : 'telephoneNumber'}
         returnKeyType="next"
       />
-      <Pressable
-        onPress={() => {
-          setEmail(!email);
-          setLogin('');
-          setCodeSent(false);
-          setError(null);
-        }}
-        hitSlop={8}
-        style={{ alignSelf: 'flex-start', marginTop: 8, marginLeft: 4 }}
-      >
-        <Txt v="label" color={t.c.primaryInk}>
-          {email ? tr('Войти по номеру телефона') : tr('Врач или руководитель? Войти по почте')}
-        </Txt>
-      </Pressable>
+      {/* Patients sign in by phone only; staff may use the e-mail their clinic knows. */}
+      {as === 'patient' ? null : (
+        <Pressable
+          onPress={() => {
+            setEmail(!email);
+            setLogin('');
+            setCodeSent(false);
+            setError(null);
+          }}
+          hitSlop={8}
+          style={{ alignSelf: 'flex-start', marginTop: 8, marginLeft: 4 }}
+        >
+          <Txt v="label" color={t.c.primaryInk}>
+            {email ? tr('Войти по номеру телефона') : staffEntry ? tr('Войти по почте') : tr('Врач или руководитель? Войти по почте')}
+          </Txt>
+        </Pressable>
+      )}
       <Gap h={14} />
 
       {byCode ? (
@@ -187,7 +211,9 @@ export default function Login() {
             <Row align="flex-start">
               <Icon name="logo-whatsapp" size={20} color={t.c.primaryInk} />
               <Txt v="caption" color={t.c.primaryInk} style={{ flex: 1 }}>
-                {tr('Пришлём одноразовый код в WhatsApp, он действует 5 минут. Номер новый? После кода попросим ФИО и дату рождения.')}
+                {staffEntry
+                  ? tr('Пришлём одноразовый код в WhatsApp, он действует 5 минут.')
+                  : tr('Пришлём одноразовый код в WhatsApp, он действует 5 минут. Номер новый? После кода попросим ФИО и дату рождения.')}
               </Txt>
             </Row>
           </Card>
@@ -224,7 +250,7 @@ export default function Login() {
           {tr('Входя, вы соглашаетесь с')} <Txt v="small" color={t.c.primaryInk}>{tr('политикой конфиденциальности')}</Txt>
         </Txt>
       </Pressable>
-      {!byCode ? (
+      {!byCode && !as ? (
         <Pressable onPress={() => setByCode(true)} style={{ alignSelf: 'center', marginTop: 14 }} hitSlop={8}>
           <Txt v="label" color={t.c.primaryInk}>
             {tr('Нет пароля или забыли? Войти по коду')}

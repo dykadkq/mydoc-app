@@ -65,6 +65,8 @@ export type Session = {
   links: Record<string, number>;
   /** Patients only: children's cards that carry this phone, per clinic. Missing in tokens issued before families. */
   kids?: Record<string, number[]>;
+  /** A patient session of a doctor or an owner: they may go back to that role without a second sign-in. */
+  staffRole?: 'doctor' | 'manager';
   exp: number;
 };
 
@@ -352,9 +354,17 @@ export class Gateway {
   // ============ sessions ============
 
   /** `how` marks a sign-in (it goes to the audit log); a refreshed session after a booking passes nothing. */
-  private async issue(role: Role, phone: string, name: string, links: Record<string, number>, how?: 'password' | 'code' | 'switch', kids?: Record<string, number[]>) {
+  private async issue(
+    role: Role,
+    phone: string,
+    name: string,
+    links: Record<string, number>,
+    how?: 'password' | 'code' | 'switch',
+    kids?: Record<string, number[]>,
+    staffRole?: 'doctor' | 'manager',
+  ) {
     const exp = Math.floor(this.now / 1000) + this.deps.sessionTtlSec;
-    const session: Session = { v: 1, role, phone, name, links, ...(kids ? { kids } : {}), exp };
+    const session: Session = { v: 1, role, phone, name, links, ...(kids ? { kids } : {}), ...(staffRole ? { staffRole } : {}), exp };
     if (how) await this.audit({ role, phone, name }, 'login', null, null, { method: how });
     return {
       token: await signToken(session, this.deps.secret),
@@ -669,42 +679,67 @@ export class Gateway {
       .sort((a, b) => rank(a.role) - rank(b.role));
   }
 
-  private staffSession(a: Account, how: 'password' | 'code') {
+  private staffSession(a: Account, how: 'password' | 'code' | 'switch') {
     if (!Object.keys(a.links).length) throw new HttpError(403, 'Нет доступа ни к одной клинике.', 'no_access');
     return this.issue(a.role, a.phone, a.display_name ?? (a.role === 'manager' ? 'Руководитель' : 'Врач'), a.links, how);
   }
 
-  private async patientSession(phone: string, how: 'password' | 'code') {
+  private async patientSession(phone: string, how: 'password' | 'code' | 'switch', staffRole?: 'doctor' | 'manager') {
     const family = await this.findFamily(phone);
     if (!family.self.size) {
       // Registered in the app but not yet seen by a clinic: the first booking opens the card.
       const profile = await this.deps.profiles.get(phone);
-      if (profile) return this.issue('patient', phone, profile.fio, {}, how, this.kidIds(family.kids));
+      if (profile) return this.issue('patient', phone, profile.fio, {}, how, this.kidIds(family.kids), staffRole);
       throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
     }
-    return this.issue('patient', phone, [...family.self.values()][0].fio, this.linksOf(family.self), how, this.kidIds(family.kids));
+    return this.issue('patient', phone, [...family.self.values()][0].fio, this.linksOf(family.self), how, this.kidIds(family.kids), staffRole);
+  }
+
+  /** «Вход в кабинет» (patient), «Я врач», «Руководитель»: the screen the person came from; none means «whoever it is». */
+  private asRole(raw: unknown): Role | undefined {
+    return raw === 'patient' || raw === 'doctor' || raw === 'manager' ? raw : undefined;
+  }
+
+  /** The staff role of this phone that has a clinic, for the patient session's way back. */
+  private async staffRoleOf(phone: string): Promise<'doctor' | 'manager' | undefined> {
+    const a = (await this.staffByLogin({ phone })).find((x) => Object.keys(x.links).length);
+    return a?.role === 'doctor' || a?.role === 'manager' ? a.role : undefined;
+  }
+
+  /** A signed ticket for the registration form: the phone is proven, the person is not known yet. */
+  private async registerTicket(phone: string, staffRole?: 'doctor' | 'manager') {
+    const claim: { kind: string; phone: string; exp: number; staffRole?: string } = {
+      kind: 'register',
+      phone,
+      exp: Math.floor(this.now / 1000) + REGISTER_TICKET_SEC,
+      ...(staffRole ? { staffRole } : {}),
+    };
+    return { register: true as const, ticket: await signToken(claim, this.deps.secret), phone: maskPhone(phone) };
   }
 
   /**
    * One sign-in for patients, doctors and clinic owners: whose password matches decides the role.
    * Staff accounts go first (owner, then doctor), then the patient account of the phone.
    */
-  async login(rawLogin: unknown, password: unknown) {
+  async login(rawLogin: unknown, password: unknown, rawAs?: unknown) {
     const l = this.parseLogin(rawLogin);
+    const as = this.asRole(rawAs);
     const key = `login:${l.email ?? l.phone}`;
     await this.checkLock(key);
     const pw = String(password ?? '');
-    const candidates = await this.staffByLogin(l);
+    let candidates = await this.staffByLogin(l);
     if (l.phone) {
       const patient = await this.deps.store.get(l.phone, 'patient');
       if (patient) candidates.push(patient);
     }
+    // Came from «Я врач» or «Вход в кабинет»: only that role's account counts.
+    if (as) candidates = candidates.filter((a) => a.role === as);
     // Unknown logins cost one hash check too, so the answer time does not reveal who has an account.
     if (!candidates.length) await verifyPassword(pw, await (this.dummyHash ??= hashPassword(randomPassword(12))));
     for (const a of candidates) {
       if (!(await verifyPassword(pw, a.password_hash))) continue;
       await this.clearFails(key);
-      return a.role === 'patient' ? this.patientSession(a.phone, 'password') : this.staffSession(a, 'password');
+      return a.role === 'patient' ? this.patientSession(a.phone, 'password', as ? undefined : await this.staffRoleOf(a.phone)) : this.staffSession(a, 'password');
     }
     await this.registerFail(key);
     throw new HttpError(401, 'Неверный логин или пароль.', 'bad_credentials');
@@ -714,9 +749,14 @@ export class Gateway {
    * A one-time code in WhatsApp for any role. A phone number gets it even when nobody knows it yet: that is how a new
    * patient registers. An unknown e-mail gets the same answer and no code.
    */
-  async requestCode(rawLogin: unknown) {
+  async requestCode(rawLogin: unknown, rawAs?: unknown) {
     const l = this.parseLogin(rawLogin);
+    const as = this.asRole(rawAs);
     const staff = await this.staffByLogin(l);
+    // «Я врач» with a number no clinic has as a doctor: say so now rather than send a code that leads nowhere.
+    if ((as === 'doctor' || as === 'manager') && !staff.some((a) => a.role === as && Object.keys(a.links).length)) {
+      throw new HttpError(404, as === 'doctor' ? 'Этот номер не найден среди врачей клиник MyDoc. Пациенту нужен «Вход в кабинет».' : 'Этот номер не найден среди руководителей клиник MyDoc.', 'not_staff');
+    }
     const phone = l.phone ?? staff[0]?.phone;
     const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
     if (!phone) return answer;
@@ -756,24 +796,29 @@ export class Gateway {
   }
 
   /** The code proves the phone; the role is the most senior account of it (a doctor can switch to patient later). */
-  async verifyCode(rawLogin: unknown, rawCode: unknown) {
+  async verifyCode(rawLogin: unknown, rawCode: unknown, rawAs?: unknown) {
     const l = this.parseLogin(rawLogin);
+    const as = this.asRole(rawAs);
     const staff = await this.staffByLogin(l);
     const phone = l.phone ?? staff[0]?.phone;
     if (!phone) throw new HttpError(401, 'Код истёк. Запросите новый.', 'code_expired');
     await this.checkCode(phone, rawCode);
-    const withAccess = staff.find((a) => Object.keys(a.links).length);
-    if (withAccess) return this.staffSession(withAccess, 'code');
-    if ((await this.findPatientCards(phone)).size || (await this.deps.profiles.get(phone))) return this.patientSession(phone, 'code');
+    const withAccess = staff.find((a) => Object.keys(a.links).length && (!as || a.role === as));
+    if (as === 'doctor' || as === 'manager') {
+      if (!withAccess) throw new HttpError(403, 'Этот номер не найден среди сотрудников клиник MyDoc.', 'not_staff');
+      return this.staffSession(withAccess, 'code');
+    }
+    if (withAccess && !as) return this.staffSession(withAccess, 'code');
+    // The code proves the phone, so a doctor who signs in as a patient may go back to the doctor's screens.
+    const staffRole = await this.staffRoleOf(phone);
+    if ((await this.findPatientCards(phone)).size || (await this.deps.profiles.get(phone))) return this.patientSession(phone, 'code', staffRole);
     // A phone nobody knows, now proven: the app asks who the person is and calls /auth/register with this ticket.
-    const claim: { kind: string; phone: string; exp: number } = { kind: 'register', phone, exp: Math.floor(this.now / 1000) + REGISTER_TICKET_SEC };
-    const ticket = await signToken(claim, this.deps.secret);
-    return { register: true as const, ticket, phone: maskPhone(phone) };
+    return this.registerTicket(phone, staffRole);
   }
 
   /** Finishes a registration: the proven phone (ticket) plus who the person is. Answers with a patient session. */
   async register(input: { ticket: unknown; fio: unknown; birthDate: unknown; sex: unknown; iin: unknown; consent: unknown }) {
-    const t = await verifyToken<{ kind: string; phone: string; exp: number }>(String(input.ticket ?? ''), this.deps.secret, this.now);
+    const t = await verifyToken<{ kind: string; phone: string; exp: number; staffRole?: 'doctor' | 'manager' }>(String(input.ticket ?? ''), this.deps.secret, this.now);
     if (!t || t.kind !== 'register' || !t.phone) throw new HttpError(401, 'Подтверждение номера устарело. Запросите код ещё раз.', 'code_expired');
     const fio = cleanFio(input.fio);
     if (!fio) throw new HttpError(422, 'Укажите фамилию, имя и, если есть, отчество буквами.', 'validation');
@@ -787,7 +832,7 @@ export class Gateway {
     const row: ProfileRow = { phone: t.phone, fio, birth_date: birthDate, sex: input.sex === 'male' ? 1 : 0, iin: iin || null, consent_at: new Date(this.now).toISOString() };
     await this.deps.profiles.put(row);
     await this.audit({ role: 'patient', phone: t.phone, name: fio }, 'registered', null, null, { withIin: !!iin });
-    return this.patientSession(t.phone, 'code');
+    return this.patientSession(t.phone, 'code', t.staffRole === 'doctor' || t.staffRole === 'manager' ? t.staffRole : undefined);
   }
 
   // ============ auth: clinic owner ============
@@ -807,18 +852,29 @@ export class Gateway {
     return this.issue('manager', phone, acc.display_name ?? 'Руководитель', acc.links, 'password');
   }
 
-  /** A doctor who is also a patient switches roles without a second password. The reverse needs the doctor login. */
+  /**
+   * A doctor or an owner is a patient too, with the same phone. No card and no profile yet: the registration form,
+   * and the patient session keeps the way back to the staff role.
+   */
   async switchToPatient(s: Session) {
-    if (s.role !== 'doctor') throw new HttpError(403, 'Чтобы войти как врач, используйте вход врача.', 'forbidden');
-    const family = await this.findFamily(s.phone);
-    if (!family.self.size) throw new HttpError(404, 'Карточка пациента с вашим номером не найдена.', 'no_card');
-    return this.issue('patient', s.phone, [...family.self.values()][0].fio, this.linksOf(family.self), 'switch', this.kidIds(family.kids));
+    if (s.role !== 'doctor' && s.role !== 'manager') throw new HttpError(403, 'Вы уже в режиме пациента.', 'forbidden');
+    if ((await this.findPatientCards(s.phone)).size || (await this.deps.profiles.get(s.phone))) return this.patientSession(s.phone, 'switch', s.role);
+    return this.registerTicket(s.phone, s.role);
+  }
+
+  /** Back from the patient screens to the doctor's or owner's, only for a session that came from that role or a code. */
+  async switchToStaff(s: Session) {
+    if (s.role !== 'patient' || !s.staffRole) throw new HttpError(403, 'Войдите как врач или руководитель через «Для сотрудников клиники».', 'forbidden');
+    const acc = (await this.staffByLogin({ phone: s.phone })).find((a) => a.role === s.staffRole && Object.keys(a.links).length);
+    if (!acc) throw new HttpError(403, 'Доступа сотрудника с этим номером больше нет.', 'no_access');
+    return this.staffSession(acc, 'switch');
   }
 
   async me(s: Session) {
-    if (s.role === 'guest') return { role: s.role, name: s.name, phone: '', clinics: [], canSwitchToPatient: false };
-    let canSwitchToPatient = false;
-    if (s.role === 'doctor') canSwitchToPatient = (await this.findPatientCards(s.phone)).size > 0;
+    if (s.role === 'guest') return { role: s.role, name: s.name, phone: '', clinics: [], canSwitchToPatient: false, canSwitchToStaff: null };
+    // Every doctor and owner can be a patient: without a card the switch opens the registration form.
+    const canSwitchToPatient = s.role === 'doctor' || s.role === 'manager';
+    const canSwitchToStaff = s.role === 'patient' ? (s.staffRole ?? null) : null;
     return {
       role: s.role,
       name: s.name,
@@ -827,6 +883,7 @@ export class Gateway {
         .filter((id) => this.deps.clinics.some((c) => c.id === id))
         .map((id) => ({ id, name: this.clinic(id).name, mode: this.clinic(id).api.mode })),
       canSwitchToPatient,
+      canSwitchToStaff,
     };
   }
 

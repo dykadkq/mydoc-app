@@ -9,6 +9,7 @@
  *   so a network glitch cannot create a second appointment.
  */
 
+import { tidy } from './tidy.ts';
 import type {
   CreateAppointmentBody,
   MoveAppointmentBody,
@@ -158,7 +159,7 @@ export class RealMyDoc implements MyDocApi {
     );
     let env: Envelope = {};
     try {
-      env = (await res.json()) as Envelope;
+      env = tidy((await res.json()) as Envelope);
     } catch {
       env = { IsSuccess: false, Error: `MyDoc вернул не JSON (HTTP ${res.status}).` };
     }

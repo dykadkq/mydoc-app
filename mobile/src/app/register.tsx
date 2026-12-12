@@ -74,10 +74,10 @@ export default function Register() {
     <Screen back keyboard>
       <BrandMark size={52} />
       <Txt v="display" style={{ marginTop: 18 }}>
-        {tr('Регистрация')}
+        {tr('Регистрация в приложении')}
       </Txt>
       <Txt v="caption" style={{ marginTop: 6 }}>
-        {tr('Номер {0} подтверждён. Остались данные для медицинской карты: клиника заведёт её при первой записи.', data.phone)}
+        {tr('Номера {0} в приложении ещё нет. Он уже подтверждён кодом, осталось заполнить данные для медицинской карты: клиника заведёт её при первой записи.', data.phone)}
       </Txt>
       <Gap h={20} />
       <Field label={tr('Фамилия, имя, отчество')} value={fio} onChangeText={setFio} autoCapitalize="words" autoComplete="name" textContentType="name" placeholder={tr('Иванова Анна Сергеевна')} />

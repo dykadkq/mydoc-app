@@ -29,17 +29,20 @@ const routes: Route[] = [
   // One sign-in for every role: phone or e-mail plus password, or a WhatsApp code.
   ['POST', /^\/auth\/login$/, async ({ gw, body }) => {
     const b = await body();
-    return gw.login(b.login, b.password);
+    return gw.login(b.login, b.password, b.as);
   }],
   ['POST', /^\/auth\/guest$/, async ({ gw }) => gw.guestSession()],
-  ['POST', /^\/auth\/code$/, async ({ gw, body }) => gw.requestCode((await body()).login)],
+  ['POST', /^\/auth\/code$/, async ({ gw, body }) => {
+    const b = await body();
+    return gw.requestCode(b.login, b.as);
+  }],
   ['POST', /^\/auth\/register$/, async ({ gw, body }) => {
     const b = await body();
     return gw.register({ ticket: b.ticket, fio: b.fio, birthDate: b.birthDate, sex: b.sex, iin: b.iin, consent: b.consent });
   }],
   ['POST', /^\/auth\/code\/verify$/, async ({ gw, body }) => {
     const b = await body();
-    return gw.verifyCode(b.login, b.code);
+    return gw.verifyCode(b.login, b.code, b.as);
   }],
   // Role-specific sign-ins, kept for builds of the app made before the shared one.
   ['POST', /^\/auth\/patient\/login$/, async ({ gw, body }) => {
@@ -61,6 +64,7 @@ const routes: Route[] = [
     return gw.managerLogin(b.phone, b.password);
   }],
   ['POST', /^\/auth\/switch-to-patient$/, async ({ gw, session }) => gw.switchToPatient(await session())],
+  ['POST', /^\/auth\/switch-to-staff$/, async ({ gw, session }) => gw.switchToStaff(await session())],
   ['GET', /^\/me$/, async ({ gw, session }) => gw.me(await session())],
 
   // ---- catalogue (any signed-in user) ----

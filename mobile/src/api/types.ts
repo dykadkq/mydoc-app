@@ -19,7 +19,7 @@ export type DemoAccount = { role: Role; phone: string; password: string; label: 
 
 export type Meta = { demo: boolean; delivery: string; clinics: ClinicRef[]; demoAccounts: DemoAccount[] };
 
-export type Me = { role: Role; name: string; phone: string; clinics: ClinicRef[]; canSwitchToPatient: boolean };
+export type Me = { role: Role; name: string; phone: string; clinics: ClinicRef[]; canSwitchToPatient: boolean; canSwitchToStaff?: 'doctor' | 'manager' | null };
 
 export type Branch = {
   id: number;

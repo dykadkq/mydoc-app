@@ -59,6 +59,9 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
         {/* Someone in with a test account signs in to their own from Profile, on top of the app. */}
         <Stack.Protected guard={!session || !!session.guest}>
           <Stack.Screen name="login" />
+        </Stack.Protected>
+        {/* Registration: a new number, or a doctor or owner who becomes a patient too. */}
+        <Stack.Protected guard={!session || !!session.guest || role === 'doctor' || role === 'manager'}>
           <Stack.Screen name="register" />
         </Stack.Protected>
 

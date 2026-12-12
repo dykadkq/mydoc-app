@@ -17,6 +17,7 @@ import { FollowUpCard, WaitCard } from '@/ui/offers';
 import { RouteSheet } from '@/ui/route';
 import { FadeIn } from '@/ui/motion';
 import { SIGN_IN_HREF, SignInCard, useIsGuest } from '@/ui/signin';
+import { avatarKey, useAvatar } from '@/lib/avatar';
 import { useTheme } from '@/ui/theme';
 
 type Main = { upcoming: Appointment[]; follow: FollowUp[]; waits: WaitEntry[] };
@@ -27,6 +28,7 @@ export default function Home() {
   const t = useTheme();
   const toast = useToast();
   const { api, session, tick, prefs } = useApp();
+  const photo = useAvatar(avatarKey(session));
   const guest = useIsGuest();
   const [opened, setOpened] = useState<Appointment | null>(null);
   const [routeTo, setRouteTo] = useState<{ clinic: ClinicRef; branch: Branch } | null>(null);
@@ -98,7 +100,7 @@ export default function Home() {
       <FadeIn>
       <Row gap={12} style={{ marginTop: 6 }}>
         <Pressable onPress={() => router.push('/patient/profile')} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-          <Avatar name={session?.name ?? '?'} size={44} radius={15} />
+          <Avatar key={photo ?? 'none'} name={session?.name ?? '?'} photo={photo} size={44} radius={15} />
           <View style={{ flex: 1 }}>
             <Txt v="caption">{greeting()}</Txt>
             <Row gap={4}>
@@ -110,7 +112,7 @@ export default function Home() {
           </View>
         </Pressable>
         {guest ? (
-          <IconButton icon="log-in-outline" label={tr('Войти в аккаунт')} onPress={() => router.push(SIGN_IN_HREF)} />
+          <IconButton icon="log-in-outline" label={tr('Войти в кабинет')} onPress={() => router.push(SIGN_IN_HREF)} />
         ) : (
           <IconButton icon="notifications-outline" badge={notices} label={tr('Уведомления')} onPress={() => router.push('/notifications')} />
         )}

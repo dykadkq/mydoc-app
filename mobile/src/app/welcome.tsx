@@ -20,14 +20,14 @@ const FEATURES: { icon: IconName; text: string }[] = [
 ];
 
 const STAFF: { role: Role; icon: IconName; title: string; text: string }[] = [
-  { role: 'doctor', icon: 'medkit', title: 'Я врач', text: 'Расписание, карточки пациентов, протоколы, чаты' },
-  { role: 'manager', icon: 'stats-chart', title: 'Руководитель клиники', text: 'Загрузка врачей, выручка, отзывы, консьерж' },
+  { role: 'doctor', icon: 'medkit', title: 'Войти как врач', text: 'Расписание, карточки пациентов, протоколы, чаты' },
+  { role: 'manager', icon: 'stats-chart', title: 'Войти как руководитель', text: 'Загрузка врачей, выручка, отзывы, консьерж' },
 ];
 
 /**
- * The first screen, with one button. «Войти» opens the patient app at once with a test account: no sign-up,
- * no password. The user's own records come in later from Profile → «Войти в аккаунт». Doctors and clinic
- * owners have their own way in under the button.
+ * The first screen. «Войти в кабинет»: phone and a WhatsApp code; a number the app does not know goes on to the
+ * registration form. «Посмотреть без входа» opens the catalogue with no account. Doctors and owners pick their role
+ * and sign in with their own phone and code on the next screen.
  */
 export default function Welcome() {
   const router = useRouter();
@@ -83,11 +83,6 @@ export default function Welcome() {
     }
   };
 
-  const ownAccount = () => {
-    setStaff(false);
-    router.push('/login');
-  };
-
   return (
     <View style={{ flex: 1, backgroundColor: t.c.bg }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom + 20 }} bounces={false}>
@@ -102,7 +97,7 @@ export default function Welcome() {
               <BrandMark size={50} onTile={false} />
             </View>
           </FadeIn>
-          <FadeIn delay={80}>
+          <FadeIn delay={30}>
             <Txt v="display" color="#FFFFFF" style={{ marginTop: 22, fontSize: 32, lineHeight: 38 }}>
               {tr('Запись к врачу\nбез очередей')}
             </Txt>
@@ -112,7 +107,7 @@ export default function Welcome() {
           </FadeIn>
           <View style={{ marginTop: 22, gap: 12 }}>
             {FEATURES.map((f, i) => (
-              <FadeIn key={f.icon} index={i} delay={160}>
+              <FadeIn key={f.icon} index={i} delay={55}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: '#FFFFFF26', alignItems: 'center', justifyContent: 'center' }}>
                     <Icon name={f.icon} size={19} color="#FFFFFF" />
@@ -128,21 +123,22 @@ export default function Welcome() {
 
         {/* The way in sits low on the screen, where the thumb is. */}
         <View style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 28, gap: 12 }}>
-          <FadeIn delay={300}>
-            <Button title={tr('Войти')} icon="arrow-forward" loading={busy === 'guest' || busy === 'patient'} disabled={busy !== null} onPress={() => void enterAsGuest()} />
+          <FadeIn delay={120}>
+            <Button title={tr('Войти в кабинет')} icon="arrow-forward" disabled={busy !== null} onPress={() => router.push('/login?as=patient')} />
           </FadeIn>
-          <FadeIn delay={350}>
+          <FadeIn delay={140}>
             <Txt v="caption" center>
-              {tr('Без регистрации: клиники, врачи и свободное время. Чтобы записаться, зарегистрируйтесь по номеру.')}
+              {tr('По номеру телефона, код придёт в WhatsApp. Номер новый? Сразу после кода предложим зарегистрироваться.')}
             </Txt>
           </FadeIn>
-          <FadeIn delay={400}>
-            <Button title={tr('Зарегистрироваться по номеру')} variant="ghost" size="md" icon="logo-whatsapp" disabled={busy !== null} onPress={() => router.push('/login?via=code')} />
+          {/* The two quieter ways in sit together as one group, not spread out like the main button. */}
+          <FadeIn delay={160}>
+            <View style={{ marginTop: 2 }}>
+              <Button title={tr('Посмотреть без входа')} variant="ghost" size="sm" icon="eye-outline" loading={busy === 'guest' || busy === 'patient'} disabled={busy !== null} onPress={() => void enterAsGuest()} />
+              <Button title={tr('Войти как врач или руководитель')} variant="ghost" size="sm" icon="medkit-outline" disabled={busy !== null} onPress={() => setStaff(true)} />
+            </View>
           </FadeIn>
-          <FadeIn delay={420}>
-            <Button title={tr('Войти как врач или руководитель')} variant="ghost" size="md" icon="medkit-outline" disabled={busy !== null} onPress={() => setStaff(true)} />
-          </FadeIn>
-          <FadeIn delay={450}>
+          <FadeIn delay={180}>
             <Segmented
               options={[
                 { key: 'ru', label: 'Русский' },
@@ -162,13 +158,16 @@ export default function Welcome() {
 
       <Sheet visible={staff} onClose={() => setStaff(false)} title={tr('Для сотрудников клиники')}>
         <Txt v="caption" style={{ marginBottom: 14 }}>
-          {tr('Выберите роль, чтобы войти сразу. Свой аккаунт: почта или номер телефона.')}
+          {tr('Вход по номеру телефона, который указан в клинике. Код придёт в WhatsApp.')}
         </Txt>
         <View style={{ gap: 10 }}>
           {STAFF.map((r, i) => (
             <Tap
               key={r.role}
-              onPress={() => void enter(r.role)}
+              onPress={() => {
+                setStaff(false);
+                router.push(`/login?as=${r.role}`);
+              }}
               disabled={busy !== null}
               accessibilityRole="button"
               accessibilityLabel={tr(r.title)}
@@ -195,7 +194,6 @@ export default function Welcome() {
               {busy === r.role ? <ActivityIndicator color={t.c.primary} /> : <Icon name="arrow-forward-circle" size={28} color={t.c.primary} />}
             </Tap>
           ))}
-          <Button title={tr('Войти в свой аккаунт')} variant="ghost" size="md" icon="log-in-outline" disabled={busy !== null} onPress={ownAccount} />
         </View>
       </Sheet>
     </View>

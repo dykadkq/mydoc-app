@@ -1,4 +1,5 @@
 /** The profile shared by every role: who is signed in, settings, help and sign-out. */
+import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
@@ -6,11 +7,14 @@ import { View } from 'react-native';
 import { errorText } from '@/api/client';
 import type { Me, SessionDto } from '@/api/types';
 import { tr } from '@/i18n';
+import { AvatarDenied, avatarKey, pickAvatar, removeAvatar, useAvatar } from '@/lib/avatar';
 import { clearCache } from '@/lib/cache';
+import { stash } from '@/lib/stash';
 import { disableReminders } from '@/lib/reminders';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { ask, Avatar, Card, DemoBadge, Divider, ListRow, Row, Screen, Section, Txt, useToast } from '@/ui/kit';
+import { ask, Avatar, Card, DemoBadge, Divider, Icon, ListRow, Row, Screen, Section, Sheet, Txt, useToast } from '@/ui/kit';
+import { Tap } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
 const ROLE: Record<string, string> = { patient: 'Пациент', doctor: 'Врач', manager: 'Руководитель клиники', guest: 'Без аккаунта' };
@@ -22,6 +26,21 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
   const { api, session, signOut, signIn, hasPin, setPinPrompt } = useApp();
   const me = useLoad(() => api.get<Me>('/me'), []);
   const [switching, setSwitching] = useState(false);
+  const photoKey = avatarKey(session);
+  const photo = useAvatar(photoKey);
+  const [photoMenu, setPhotoMenu] = useState(false);
+
+  const changePhoto = async (from: 'library' | 'camera') => {
+    setPhotoMenu(false);
+    if (!photoKey) return;
+    // iOS will not show the gallery while the sheet's window is still going away: it silently does nothing.
+    await new Promise((r) => setTimeout(r, 650));
+    try {
+      if (await pickAvatar(photoKey, from)) toast(tr('Фото обновлено'));
+    } catch (e) {
+      toast(e instanceof AvatarDenied ? tr('Нет доступа к камере. Разрешите его в настройках телефона.') : tr('Не удалось сохранить фото.'), { error: true });
+    }
+  };
 
   const logout = async (quiet = false) => {
     if (!quiet && !(await ask(tr('Выйти из приложения?'), tr('Чтобы вернуться, понадобится пароль или код из WhatsApp.'), tr('Выйти'), true))) return;
@@ -31,10 +50,30 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
     router.replace('/');
   };
 
+  /** Doctor or owner → patient with the same phone. No card or profile yet: the short registration form first. */
   const toPatient = async () => {
     setSwitching(true);
     try {
-      const s = await api.post<SessionDto>('/auth/switch-to-patient');
+      const s = await api.post<SessionDto | { register: true; ticket: string; phone: string }>('/auth/switch-to-patient');
+      if ('register' in s) {
+        router.push({ pathname: '/register', params: { key: stash({ ticket: s.ticket, phone: s.phone }) } });
+        return;
+      }
+      clearCache();
+      await signIn({ ...s, guest: session?.guest });
+      router.replace('/');
+    } catch (e) {
+      toast(errorText(e), { error: true });
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  /** Back to the doctor's or owner's screens: only a patient session that came from that role offers it. */
+  const toStaff = async () => {
+    setSwitching(true);
+    try {
+      const s = await api.post<SessionDto>('/auth/switch-to-staff');
       clearCache();
       await signIn({ ...s, guest: session?.guest });
       router.replace('/');
@@ -52,7 +91,30 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
       </Txt>
       <Card padding={18}>
         <Row gap={14}>
-          <Avatar name={session?.name ?? '?'} size={62} radius={22} />
+          {photoKey ? (
+            <Tap onPress={() => setPhotoMenu(true)} accessibilityRole="button" accessibilityLabel={tr('Сменить фото')}>
+              <Avatar key={photo ?? 'none'} name={session?.name ?? '?'} photo={photo} size={62} radius={22} />
+              <View
+                style={{
+                  position: 'absolute',
+                  right: -4,
+                  bottom: -4,
+                  width: 26,
+                  height: 26,
+                  borderRadius: 13,
+                  backgroundColor: t.c.primary,
+                  borderWidth: 2,
+                  borderColor: t.c.surface,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Icon name="camera" size={13} color="#FFFFFF" />
+              </View>
+            </Tap>
+          ) : (
+            <Avatar name={session?.name ?? '?'} size={62} radius={22} />
+          )}
           <View style={{ flex: 1 }}>
             <Txt v="heading">{session?.name}</Txt>
             <Txt v="caption">
@@ -81,36 +143,44 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
 
       {children}
 
-      {/* A test account shows fictional data; the user's own records come in through their own sign-in. */}
-      {session?.guest ? (
-        <>
-          <Card style={{ marginTop: 12 }} padding={6} tone="primary">
-            <ListRow
-              icon="log-in-outline"
-              title={tr('Войти в аккаунт')}
-              subtitle={
-                session.role === 'doctor' || session.role === 'manager'
-                  ? tr('Для сотрудников: почта и пароль или код в WhatsApp.')
-                  : tr('Ваши записи и заключения из клиник MyDoc. Код придёт в WhatsApp.')
-              }
-              onPress={() => router.push(session.role === 'doctor' || session.role === 'manager' ? '/login' : '/login?via=code')}
-              tint={[t.c.surface, t.c.primaryInk]}
-            />
-          </Card>
-          <Card style={{ marginTop: 12 }} padding={6}>
-            <ListRow
-              icon="people-circle-outline"
-              title={tr('Сменить роль')}
-              subtitle={tr('Посмотреть приложение глазами пациента, врача или руководителя')}
-              onPress={() => void logout(true)}
-            />
-          </Card>
-        </>
+      {/* Only someone browsing without an account is offered a sign-in; anyone signed in switches by «Выйти». */}
+      {session?.role === 'guest' ? (
+        <Card style={{ marginTop: 12 }} padding={6} tone="primary">
+          <ListRow
+            icon="log-in-outline"
+            title={tr('Войти в кабинет')}
+            subtitle={tr('Ваши записи и заключения из клиник MyDoc. Код придёт в WhatsApp.')}
+            onPress={() => router.push('/login?as=patient')}
+            tint={[t.c.surface, t.c.primaryInk]}
+          />
+        </Card>
+      ) : null}
+
+      {/* Only the manager looks at the app through other roles' eyes: a patient or a doctor has one role. */}
+      {session?.role === 'manager' ? (
+        <Card style={{ marginTop: 12 }} padding={6}>
+          <ListRow
+            icon="people-circle-outline"
+            title={tr('Сменить роль')}
+            subtitle={tr('Посмотреть приложение глазами пациента или врача')}
+            onPress={() => void logout(true)}
+          />
+        </Card>
       ) : null}
 
       {me.data?.canSwitchToPatient ? (
         <Card style={{ marginTop: 12 }} padding={6}>
-          <ListRow icon="swap-horizontal" title={switching ? tr('Переключаем…') : tr('Перейти в режим пациента')} subtitle={tr('Записаться к врачу и открыть свою медкарту')} onPress={toPatient} />
+          <ListRow icon="swap-horizontal" title={switching ? tr('Переключаем…') : tr('Войти как пациент')} subtitle={tr('Записаться к врачу и открыть свою медкарту')} onPress={toPatient} />
+        </Card>
+      ) : null}
+      {me.data?.canSwitchToStaff ? (
+        <Card style={{ marginTop: 12 }} padding={6}>
+          <ListRow
+            icon="swap-horizontal"
+            title={switching ? tr('Переключаем…') : me.data.canSwitchToStaff === 'manager' ? tr('Войти как руководитель') : tr('Войти как врач')}
+            subtitle={me.data.canSwitchToStaff === 'manager' ? tr('Пульс клиники, загрузка врачей, отзывы') : tr('Расписание, пациенты, протоколы')}
+            onPress={toStaff}
+          />
         </Card>
       ) : null}
 
@@ -143,8 +213,27 @@ export function ProfileView({ children, tabs = true }: { children?: ReactNode; t
         ) : null}
         <ListRow icon="log-out-outline" title={tr('Выйти')} danger onPress={() => void logout(!!session?.guest)} />
       </Card>
+      <Sheet visible={photoMenu} onClose={() => setPhotoMenu(false)} title={tr('Фото профиля')}>
+        <Txt v="caption" style={{ marginBottom: 10 }}>
+          {tr('Фото хранится только на этом телефоне и никуда не отправляется.')}
+        </Txt>
+        <ListRow icon="images-outline" title={tr('Выбрать из галереи')} onPress={() => void changePhoto('library')} tint={[t.c.primaryTint, t.c.primaryInk]} />
+        <ListRow icon="camera-outline" title={tr('Сделать фото')} onPress={() => void changePhoto('camera')} tint={[t.c.emeraldTint, t.c.emeraldInk]} />
+        {photo && photoKey ? (
+          <ListRow
+            icon="trash-outline"
+            title={tr('Убрать фото')}
+            danger
+            onPress={() => {
+              setPhotoMenu(false);
+              removeAvatar(photoKey);
+            }}
+          />
+        ) : null}
+      </Sheet>
+
       <Txt v="small" center style={{ marginTop: 20 }}>
-        MyDoc · MedTech Hackathon 2026
+        MyDoc · {tr('версия {0}', Constants.expoConfig?.version ?? '')}
       </Txt>
     </Screen>
   );

@@ -53,6 +53,14 @@
         {
           "calendarPermission": "MyDoc добавит приём к врачу в ваш календарь."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "MyDoc поставит выбранное фото на ваш профиль.",
+          "cameraPermission": "MyDoc сделает фото для вашего профиля.",
+          "microphonePermission": false
+        }
       ]
     ],
     "experiments": {

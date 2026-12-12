@@ -12,13 +12,13 @@ export function useIsGuest(): boolean {
 }
 
 /** Sign-in opens on the WhatsApp code: patients rarely have a password here. */
-export const SIGN_IN_HREF = '/login?via=code' as const;
+export const SIGN_IN_HREF = '/login?as=patient' as const;
 
 export function SignInCard({ icon = 'lock-closed-outline', title, text, style }: { icon?: IconName; title: string; text: string; style?: StyleProp<ViewStyle> }) {
   const router = useRouter();
   return (
     <Card style={style}>
-      <Empty icon={icon} title={title} text={text} action={{ title: tr('Войти в аккаунт'), onPress: () => router.push(SIGN_IN_HREF) }} />
+      <Empty icon={icon} title={title} text={text} action={{ title: tr('Войти в кабинет'), onPress: () => router.push(SIGN_IN_HREF) }} />
     </Card>
   );
 }
