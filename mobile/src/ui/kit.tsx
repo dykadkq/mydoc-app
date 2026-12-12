@@ -1,7 +1,7 @@
 /** Building blocks shared by every screen: text, cards, buttons, chips, avatars, states and sheets. */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -28,7 +28,7 @@ import { ApiError, errorText } from '@/api/client';
 import { tr } from '@/i18n';
 import { initials } from '@/lib/format';
 import * as Haptics from 'expo-haptics';
-import { FadeIn, GLIDE, GLIDE_SOFT, SETTLE, Tap, useMotion } from '@/ui/motion';
+import { FadeIn, Tap, useMotionTarget, usePresence, useSkeletonOpacity } from '@/ui/motion';
 import { ANDROID_TEXT, MAX_FONT_SCALE, tintAt, useTheme, type Variant } from '@/ui/theme';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -419,23 +419,18 @@ export function TimeChip({ time, selected, onPress, onTint }: { time: string; se
 
 export function Segmented<K extends string>({ options, value, onChange }: { options: { key: K; label: string }[]; value: K; onChange: (k: K) => void }) {
   const t = useTheme();
-  const level = useMotion();
   const [width, setWidth] = useState(0);
   const index = Math.max(0, options.findIndex((o) => o.key === value));
-  const x = useRef(new Animated.Value(index)).current;
-  useEffect(() => {
-    if (level === 'off') x.setValue(index);
-    else if (level === 'full') Animated.spring(x, { toValue: index, ...GLIDE_SOFT }).start();
-    else Animated.timing(x, { toValue: index, duration: 160, easing: SETTLE, useNativeDriver: true }).start();
-  }, [index, level, x]);
+  const x = useMotionTarget(index);
   const seg = width ? (width - 8) / options.length : 0;
+  const translateX = useMemo(() => Animated.multiply(x, seg), [x, seg]);
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', backgroundColor: t.c.surfaceAlt, borderRadius: 22, padding: 4 }}>
       {seg ? (
         // The white thumb slides under the chosen option instead of jumping.
         <Animated.View
           pointerEvents="none"
-          style={{ position: 'absolute', top: 4, left: 4, width: seg, height: 38, borderRadius: 19, backgroundColor: t.c.surface, transform: [{ translateX: Animated.multiply(x, seg) }] }}
+          style={{ position: 'absolute', top: 4, left: 4, width: seg, height: 38, borderRadius: 19, backgroundColor: t.c.surface, transform: [{ translateX }] }}
         />
       ) : null}
       {options.map((o) => {
@@ -674,19 +669,7 @@ export function Loading({ compact, label }: { compact?: boolean; label?: string 
 
 export function Skeleton({ height = 18, width = '100%', radius = 12, style }: { height?: number; width?: ViewStyle['width']; radius?: number; style?: StyleProp<ViewStyle> }) {
   const t = useTheme();
-  const level = useMotion();
-  const pulse = useRef(new Animated.Value(0.6)).current;
-  useEffect(() => {
-    if (level === 'off') return;
-    const a = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.5, duration: 700, useNativeDriver: true }),
-      ]),
-    );
-    a.start();
-    return () => a.stop();
-  }, [pulse, level]);
+  const pulse = useSkeletonOpacity();
   return <Animated.View style={[{ height, width, borderRadius: radius, backgroundColor: t.c.surfaceAlt, opacity: pulse }, style]} />;
 }
 
@@ -738,32 +721,17 @@ export function Async<T>({
 export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title?: string; children: ReactNode }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const level = useMotion();
-  const [mounted, setMounted] = useState(visible);
-  const v = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (visible) {
-      setMounted(true);
-      if (level === 'off') v.setValue(1);
-      else if (level === 'full') Animated.spring(v, { toValue: 1, ...GLIDE_SOFT }).start();
-      else Animated.timing(v, { toValue: 1, duration: 180, easing: SETTLE, useNativeDriver: true }).start();
-    } else if (mounted) {
-      if (level === 'off') {
-        v.setValue(0);
-        setMounted(false);
-      } else Animated.timing(v, { toValue: 0, duration: 200, easing: SETTLE, useNativeDriver: true }).start(() => setMounted(false));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  const { value: v, mounted, level } = usePresence(visible, 310, 190);
+  const translateY = useMemo(() => v.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }), [v]);
 
   if (!mounted) return null;
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-      <Animated.View style={{ flex: 1, backgroundColor: 'rgba(17,15,26,0.45)', opacity: v }}>
-        <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel={tr('Закрыть')} />
+    <Modal visible transparent animationType="none" onRequestClose={visible ? onClose : undefined} statusBarTranslucent>
+      <Animated.View style={{ flex: 1, backgroundColor: 'rgba(17,15,26,0.45)', opacity: level === 'off' ? 1 : v }}>
+        <Pressable style={{ flex: 1 }} disabled={!visible} onPress={onClose} accessibilityLabel={tr('Закрыть')} />
       </Animated.View>
       <Animated.View
+        pointerEvents={visible ? 'auto' : 'none'}
         style={{
           position: 'absolute',
           left: 0,
@@ -776,8 +744,8 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
           paddingTop: 10,
           paddingBottom: insets.bottom + 16,
           maxHeight: '86%',
-          transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [level === 'full' ? 420 : 60, 0] }) }],
-          opacity: level === 'full' ? 1 : v,
+          transform: level === 'full' ? [{ translateY }] : undefined,
+          opacity: level === 'off' ? 1 : v,
         }}
       >
         <View style={{ alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: t.c.line, marginBottom: 14 }} />
@@ -808,25 +776,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const anim = useRef(new Animated.Value(0)).current;
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const show = useCallback<ToastFn>(
-    (text, opts) => {
-      if (timer.current) clearTimeout(timer.current);
-      setMsg({ text, error: opts?.error });
-      Animated.spring(anim, { toValue: 1, ...GLIDE }).start();
-      timer.current = setTimeout(() => {
-        Animated.timing(anim, { toValue: 0, duration: 220, easing: SETTLE, useNativeDriver: true }).start(() => setMsg(null));
-      }, 3200);
-    },
-    [anim],
-  );
+  const [visible, setVisible] = useState(false);
+  const { value: anim, mounted, level } = usePresence(visible, 240, 160);
+  const translateY = useMemo(() => anim.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }), [anim]);
+  const show = useCallback<ToastFn>((text, opts) => {
+    setMsg({ text, error: opts?.error });
+    setVisible(true);
+  }, []);
+  useEffect(() => {
+    if (!msg) return;
+    const timer = setTimeout(() => setVisible(false), 3200);
+    return () => clearTimeout(timer);
+  }, [msg]);
 
   return (
     <ToastContext.Provider value={show}>
       {children}
-      {msg ? (
+      {mounted && msg ? (
         <Animated.View
           pointerEvents="none"
           style={{
@@ -834,8 +800,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             left: 16,
             right: 16,
             top: insets.top + 8,
-            opacity: anim,
-            transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-20, 0] }) }],
+            opacity: level === 'off' ? 1 : anim,
+            transform: level === 'full' ? [{ translateY }] : undefined,
           }}
         >
           <View style={{ backgroundColor: msg.error ? t.c.red : t.c.night, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 13, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
@@ -850,14 +816,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 // ---------------------------------------------------------------- numbers
 
-export function ProgressBar({ value, color, height = 8 }: { value: number; color?: string; height?: number }) {
+export function ProgressBar({ value, color, trackColor, height = 8, animate = false, index = 0 }: {
+  value: number;
+  color?: string;
+  trackColor?: string;
+  height?: number;
+  animate?: boolean;
+  index?: number;
+}) {
   const t = useTheme();
   const v = Math.max(0, Math.min(1, value));
+  const fill = { height, borderRadius: height / 2, backgroundColor: color ?? t.c.primary };
   return (
-    <View style={{ height, borderRadius: height / 2, backgroundColor: t.c.surfaceAlt, overflow: 'hidden' }}>
-      <View style={{ width: `${v * 100}%`, height, borderRadius: height / 2, backgroundColor: color ?? t.c.primary }} />
+    <View style={{ height, borderRadius: height / 2, backgroundColor: trackColor ?? t.c.surfaceAlt, overflow: 'hidden' }}>
+      {animate ? <ProgressFill value={v} style={fill} index={index} /> : <View style={[fill, { width: `${v * 100}%` }]} />}
     </View>
   );
+}
+
+function ProgressFill({ value, style, index }: { value: number; style: ViewStyle; index: number }) {
+  const scaleX = useMotionTarget(value, 420, index * 36);
+  return <Animated.View style={[style, { transformOrigin: 'left', transform: [{ scaleX }] }]} />;
 }
 
 export function Stat({ label, value, hint, tone = 'primary', icon }: { label: string; value: string; hint?: string; tone?: Tone; icon?: IconName }) {

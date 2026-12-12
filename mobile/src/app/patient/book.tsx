@@ -9,10 +9,10 @@ import { defaultPlace, getDoctors, getServices, getSlots, mainService, type Plac
 import { useLoad } from '@/lib/useLoad';
 import { favKey, toggleFavorite, useFavorites } from '@/lib/favorites';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Button, Card, CategoryArt, Chip, Empty, Field, Icon, Row, Screen, Section, Sheet, Skeleton, TimeChip, Txt } from '@/ui/kit';
+import { Async, Avatar, Button, Card, CategoryArt, Chip, Empty, ErrorBox, Field, Icon, Row, Screen, Section, Sheet, Skeleton, TimeChip, Txt } from '@/ui/kit';
 import { confirmHref } from '@/ui/offers';
 import { PlaceButton, PlaceSheet } from '@/ui/place';
-import { FadeIn, Tap } from '@/ui/motion';
+import { FadeIn, SelectionPop, Tap } from '@/ui/motion';
 import { MAX_FONT_SCALE, useTheme } from '@/ui/theme';
 
 /** Kept while the app runs, so the catalogue opens on the same clinic and branch next time. */
@@ -26,7 +26,9 @@ export default function Book() {
   const { api, tick } = useApp();
   const params = useLocalSearchParams<{ focus?: string }>();
   const search = useRef<TextInputInstance>(null);
-  const [place, setPlace] = useState<Place | null>(lastPlace);
+  const [picked, setPicked] = useState<Place | null>(lastPlace);
+  const initialPlace = useLoad(async () => lastPlace ?? defaultPlace(api), [api]);
+  const place = picked ?? initialPlace.data ?? null;
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
@@ -37,35 +39,29 @@ export default function Book() {
   const favorites = useFavorites();
 
   useEffect(() => {
-    if (place) return;
-    defaultPlace(api)
-      .then((p) => {
-        lastPlace = p;
-        setPlace(p);
-      })
-      .catch(() => {});
-  }, [api, place]);
+    if (place) lastPlace = place;
+  }, [place]);
 
   useEffect(() => {
     if (params.focus) setTimeout(() => search.current?.focus(), 350);
   }, [params.focus]);
 
   const pick = (p: Place) => {
-    lastPlace = p;
-    setPlace(p);
+    setPicked(p);
     setCategory(null);
     setServiceId(null);
     // Favourites belong to a clinic: the filter left on would show an empty list in the next one.
     setOnlyFav(false);
   };
 
-  const services = useLoad<Service[]>(
-    async () => (place ? getServices(api, { clinicId: place.clinic.id, branchId: place.branch.id }) : []),
+  // Keep the placeholders until the first branch is known. An empty list means the server returned no results.
+  const services = useLoad<Service[] | undefined>(
+    async () => (place ? getServices(api, { clinicId: place.clinic.id, branchId: place.branch.id }) : undefined),
     [place?.clinic.id, place?.branch.id, tick],
   );
 
-  const doctors = useLoad<Doctor[]>(
-    async () => (place ? getDoctors(api, { clinicId: place.clinic.id, branchId: place.branch.id, serviceId: serviceId ?? undefined }) : []),
+  const doctors = useLoad<Doctor[] | undefined>(
+    async () => (place ? getDoctors(api, { clinicId: place.clinic.id, branchId: place.branch.id, serviceId: serviceId ?? undefined }) : undefined),
     [place?.clinic.id, place?.branch.id, serviceId, tick],
   );
 
@@ -89,6 +85,15 @@ export default function Book() {
   };
 
   const days = useMemo(() => Array.from({ length: 14 }, (_, i) => addDays(todayYmd(), i)), []);
+
+  if (!place && initialPlace.error) {
+    return (
+      <Screen tabs>
+        <Txt v="title" style={{ marginTop: 8, marginBottom: 14 }}>{tr('Запись к врачу')}</Txt>
+        <ErrorBox error={initialPlace.error} onRetry={() => void initialPlace.reload()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen tabs onRefresh={() => void doctors.refresh()} refreshing={doctors.refreshing}>
@@ -313,7 +318,9 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
         accessibilityLabel={isFav ? tr('Убрать из избранных') : tr('В избранные')}
         style={{ position: 'absolute', top: 12, right: 12, zIndex: 2 }}
       >
-        <Icon name={isFav ? 'heart' : 'heart-outline'} size={22} color={isFav ? t.c.coral : t.c.mist} />
+        <SelectionPop selected={isFav}>
+          <Icon name={isFav ? 'heart' : 'heart-outline'} size={22} color={isFav ? t.c.coral : t.c.mist} />
+        </SelectionPop>
       </Pressable>
       <Pressable onPress={openDoctor} style={{ flexDirection: 'row', gap: 12, paddingRight: 24 }}>
         <Avatar name={doctor.name} photo={doctor.photo} size={72} radius={22} />

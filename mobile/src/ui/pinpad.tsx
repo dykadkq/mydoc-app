@@ -3,8 +3,8 @@
  * Both screens lie over the app instead of being routes, so they never race the navigation after a sign-in.
  */
 import * as Haptics from 'expo-haptics';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Animated, Easing, StyleSheet, useAnimatedValue, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { tr } from '@/i18n';
@@ -14,7 +14,7 @@ import { firstName } from '@/lib/format';
 import { PIN_TRIES, useApp } from '@/state/app';
 import { BrandMark } from '@/ui/brand';
 import { Button, Icon, Txt, useToast } from '@/ui/kit';
-import { FadeIn, GLIDE, Tap, useMotion } from '@/ui/motion';
+import { FadeIn, Tap, transition, useMotion, useMotionTarget } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
 export const PIN_LENGTH = 4;
@@ -30,12 +30,7 @@ export function weakPin(pin: string): boolean {
 
 function Dot({ filled }: { filled: boolean }) {
   const t = useTheme();
-  const level = useMotion();
-  const v = useRef(new Animated.Value(filled ? 1 : 0)).current;
-  useEffect(() => {
-    if (level === 'full') Animated.spring(v, { toValue: filled ? 1 : 0, ...GLIDE }).start();
-    else v.setValue(filled ? 1 : 0);
-  }, [filled, level, v]);
+  const v = useMotionTarget(filled ? 1 : 0, 150);
   return (
     <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: t.c.primary, alignItems: 'center', justifyContent: 'center' }}>
       <Animated.View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: t.c.primary, opacity: v, transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }] }} />
@@ -68,13 +63,14 @@ export function PinPad({ title, subtitle, error, onDone, footer }: { title: stri
   const level = useMotion();
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
-  const shake = useRef(new Animated.Value(0)).current;
+  const shake = useAnimatedValue(0);
+  const translateX = shake.interpolate({ inputRange: [0, 0.2, 0.4, 0.6, 0.8, 1], outputRange: [0, 9, -8, 5, -3, 0] });
 
   const refuse = () => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-    if (level === 'off') return setPin('');
-    const step = (to: number) => Animated.timing(shake, { toValue: to, duration: 55, easing: Easing.out(Easing.quad), useNativeDriver: true });
-    Animated.sequence([step(12), step(-12), step(8), step(-8), step(0)]).start(() => setPin(''));
+    if (level !== 'full') return setPin('');
+    shake.setValue(0);
+    transition(shake, 1, 260, Easing.linear).start(() => setPin(''));
   };
 
   const press = (digit: string) => {
@@ -115,7 +111,7 @@ export function PinPad({ title, subtitle, error, onDone, footer }: { title: stri
           </Txt>
         ) : null}
       </FadeIn>
-      <Animated.View style={{ flexDirection: 'row', gap: 18, marginTop: 28, transform: [{ translateX: shake }] }}>
+      <Animated.View style={{ flexDirection: 'row', gap: 18, marginTop: 28, transform: level === 'full' ? [{ translateX }] : undefined }}>
         {Array.from({ length: PIN_LENGTH }, (_, i) => (
           <Dot key={i} filled={i < pin.length} />
         ))}

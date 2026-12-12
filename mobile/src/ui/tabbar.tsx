@@ -1,10 +1,11 @@
 import * as Haptics from 'expo-haptics';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
+import { useMemo, useState } from 'react';
 import { Animated, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/ui/kit';
-import { Tap, useSwitch } from '@/ui/motion';
+import { Tap, useMotionTarget } from '@/ui/motion';
 import { ANDROID_TEXT, MAX_FONT_SCALE, useTheme } from '@/ui/theme';
 
 export type TabSpec = {
@@ -16,13 +17,24 @@ export type TabSpec = {
   accent?: boolean;
 };
 
-/** A floating pill tab bar, the same on iPhone and Android. The active tab gets a soft pill that springs in. */
+/** A floating pill tab bar, the same on iPhone and Android. One highlight glides between the icons. */
 export function PillTabBar({ state, emitter, navigateToTab, specs, badges = {} }: BottomTabBarProps & { specs: TabSpec[]; badges?: Record<string, number> }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const [width, setWidth] = useState(0);
+  const tabs = state.routes.flatMap((route, i) => {
+    const spec = specs.find((s) => s.name === route.name);
+    return spec ? [{ route, spec, focused: state.index === i }] : [];
+  });
+  const active = tabs.findIndex((tab) => tab.focused);
+  const position = useMotionTarget(Math.max(active, 0), 260);
+  const opacity = useMotionTarget(active < 0 || tabs[active].spec.accent ? 0 : 1, 150);
+  const step = (width - 12) / Math.max(1, tabs.length);
+  const translateX = useMemo(() => Animated.multiply(position, step), [position, step]);
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 14, paddingBottom: Math.max(insets.bottom - 6, 10) }}>
       <View
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         style={{
           flexDirection: 'row',
           alignItems: 'center',
@@ -37,10 +49,23 @@ export function PillTabBar({ state, emitter, navigateToTab, specs, badges = {} }
           elevation: 14,
         }}
       >
-        {state.routes.map((route, i) => {
-          const spec = specs.find((s) => s.name === route.name);
-          if (!spec) return null;
-          const focused = state.index === i;
+        {width > 0 && (
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 9,
+              left: 6 + step / 2 - 28,
+              width: 56,
+              height: 30,
+              borderRadius: 15,
+              backgroundColor: t.c.primaryTint,
+              opacity,
+              transform: [{ translateX }],
+            }}
+          />
+        )}
+        {tabs.map(({ route, spec, focused }) => {
           const onPress = () => {
             const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
             if (!focused && !e.defaultPrevented) {
@@ -57,10 +82,9 @@ export function PillTabBar({ state, emitter, navigateToTab, specs, badges = {} }
 
 function TabItem({ spec, focused, badge, onPress }: { spec: TabSpec; focused: boolean; badge: number; onPress: () => void }) {
   const t = useTheme();
-  const v = useSwitch(focused);
   if (spec.accent) {
     return (
-      <Tap onPress={onPress} scaleTo={0.9} accessibilityRole="button" accessibilityLabel={spec.label} style={{ flex: 1, alignItems: 'center' }}>
+      <Tap onPress={onPress} scaleTo={0.94} accessibilityRole="button" accessibilityLabel={spec.label} style={{ flex: 1, alignItems: 'center' }}>
         <View style={{ width: 54, height: 54, borderRadius: 20, backgroundColor: focused ? t.c.primaryDeep : t.c.primary, alignItems: 'center', justifyContent: 'center', marginTop: -2 }}>
           <Icon name={spec.icon} size={28} color="#FFFFFF" />
         </View>
@@ -71,28 +95,14 @@ function TabItem({ spec, focused, badge, onPress }: { spec: TabSpec; focused: bo
   return (
     <Tap
       onPress={onPress}
-      scaleTo={0.9}
+      scaleTo={0.94}
       accessibilityRole="tab"
       accessibilityState={{ selected: focused }}
       accessibilityLabel={spec.label}
       style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, height: 60 }}
     >
       <View style={{ width: 56, height: 30, alignItems: 'center', justifyContent: 'center' }}>
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            width: 56,
-            height: 30,
-            borderRadius: 15,
-            backgroundColor: t.c.primaryTint,
-            opacity: v,
-            transform: [{ scaleX: v.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }],
-          }}
-        />
-        <Animated.View style={{ transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }] }}>
-          <Icon name={focused ? spec.iconActive : spec.icon} size={22} color={color} />
-        </Animated.View>
+        <Icon name={focused ? spec.iconActive : spec.icon} size={22} color={color} />
         {badge ? (
           <View
             style={{

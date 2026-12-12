@@ -43,7 +43,7 @@ export default function Reviews() {
                           {s}
                         </Txt>
                         <View style={{ flex: 1 }}>
-                          <ProgressBar value={(r.stars[s - 1] ?? 0) / r.count} color="#F5B301" height={7} />
+                          <ProgressBar value={(r.stars[s - 1] ?? 0) / r.count} color="#F5B301" height={7} animate index={5 - s} />
                         </View>
                       </Row>
                     ))}

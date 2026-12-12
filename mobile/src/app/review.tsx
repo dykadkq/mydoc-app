@@ -8,6 +8,7 @@ import { tr } from '@/i18n';
 import { relativeDay, shortFio } from '@/lib/format';
 import { useApp } from '@/state/app';
 import { Button, Chip, Field, Icon, Row, Screen, Txt, useToast } from '@/ui/kit';
+import { SelectionPop } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
 /** Stars, a few tags and a comment. The author is kept only as a salted hash on the gateway. */
@@ -45,7 +46,9 @@ export default function Review() {
       <Row gap={10} style={{ marginTop: 18, justifyContent: 'center' }}>
         {[1, 2, 3, 4, 5].map((s) => (
           <Pressable key={s} onPress={() => setRating(s)} hitSlop={6}>
-            <Icon name={s <= rating ? 'star' : 'star-outline'} size={44} color={s <= rating ? '#F5B301' : t.c.mist} />
+            <SelectionPop selected={s <= rating}>
+              <Icon name={s <= rating ? 'star' : 'star-outline'} size={44} color={s <= rating ? '#F5B301' : t.c.mist} />
+            </SelectionPop>
           </Pressable>
         ))}
       </Row>

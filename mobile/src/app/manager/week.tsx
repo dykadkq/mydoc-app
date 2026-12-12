@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Animated, Easing, View } from 'react-native';
+import { useMemo } from 'react';
+import { Animated, View } from 'react-native';
 
 import type { WeekPulse } from '@/api/types';
 import { tr } from '@/i18n';
@@ -8,7 +8,7 @@ import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
 import { Async, Avatar, Card, Icon, Row, Screen, Section, Skeleton, Stat, Txt } from '@/ui/kit';
 import { ManagerBar, useManagerClinics } from '@/ui/managerbar';
-import { FadeIn, useMotion } from '@/ui/motion';
+import { useMotionTarget } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
 const visits = (n: number) => plural(n, tr('приём'), tr('приёма'), tr('приёмов'));
@@ -54,15 +54,7 @@ export default function Week() {
               <Card padding={16}>
                 <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 150 }}>
                   {w.days.map((d, i) => (
-                    <View key={d.date} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                      <Txt v="small" color={t.c.graphite}>
-                        {d.visits}
-                      </Txt>
-                      <GrowBar index={i} height={Math.max(6, (d.visits / max) * 100)} color={t.c.primary}>
-                        {d.noShows ? <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: Math.max(3, (d.noShows / max) * 100), borderRadius: 8, backgroundColor: t.c.coral }} /> : null}
-                      </GrowBar>
-                      <Txt v="small">{weekdayShort(d.date)}</Txt>
-                    </View>
+                    <DayBar key={d.date} day={d} index={i} max={max} />
                   ))}
                 </View>
                 <Row gap={14} style={{ marginTop: 12 }}>
@@ -94,7 +86,7 @@ export default function Week() {
                   <Section title={tr('Популярные услуги')} />
                   <Card padding={6}>
                     {w.topServices.map((s, i) => (
-                      <Row key={s.name} style={{ padding: 10, borderTopWidth: i ? 1 : 0, borderTopColor: t.c.line }}>
+                      <Row key={`${i}:${s.name}`} style={{ padding: 10, borderTopWidth: i ? 1 : 0, borderTopColor: t.c.line }}>
                         <Txt v="label" color={t.c.primaryInk} style={{ width: 22 }}>
                           {i + 1}
                         </Txt>
@@ -140,18 +132,30 @@ export default function Week() {
   );
 }
 
-/** A bar that grows up from the axis; days follow one another. Scale only, so it stays on the UI thread. */
-function GrowBar({ index, height, color, children }: { index: number; height: number; color: string; children?: React.ReactNode }) {
-  const level = useMotion();
-  const v = useRef(new Animated.Value(level === 'off' ? 1 : 0)).current;
-  useEffect(() => {
-    if (level === 'off') return v.setValue(1);
-    Animated.timing(v, { toValue: 1, duration: level === 'full' ? 520 : 220, delay: level === 'full' ? index * 60 : 0, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-  }, [level, index, v]);
+/** Move the value with the top of its column, keeping the text at its natural size. */
+function DayBar({ day, index, max }: { day: WeekPulse['days'][number]; index: number; max: number }) {
+  const t = useTheme();
+  const height = Math.max(6, (day.visits / max) * 100);
+  const scaleY = useMotionTarget(height / 100, 460, index * 38);
+  const translateY = useMemo(() => Animated.multiply(scaleY, -100), [scaleY]);
+  const missed = Math.min(1, Math.max(3, (day.noShows / max) * 100) / height);
   return (
-    <Animated.View style={{ width: '100%', height, borderRadius: 8, backgroundColor: color, overflow: 'hidden', transformOrigin: 'bottom', transform: [{ scaleY: v }] }}>
-      {children}
-    </Animated.View>
+    <View style={{ flex: 1, alignItems: 'center', gap: 6 }}>
+      <View style={{ width: '100%', height: 100, alignItems: 'center' }}>
+        <Animated.View style={{ position: 'absolute', bottom: 6, transform: [{ translateY }] }}>
+          <Txt v="small" color={t.c.graphite}>{day.visits}</Txt>
+        </Animated.View>
+        <Animated.View
+          style={{
+            width: '100%', height: 100, backgroundColor: t.c.primary, borderRadius: 8,
+            overflow: 'hidden', justifyContent: 'flex-end', transformOrigin: 'bottom', transform: [{ scaleY }],
+          }}
+        >
+          {day.noShows > 0 && <View style={{ height: `${missed * 100}%`, borderRadius: 8, backgroundColor: t.c.coral }} />}
+        </Animated.View>
+      </View>
+      <Txt v="small">{weekdayShort(day.date)}</Txt>
+    </View>
   );
 }
 

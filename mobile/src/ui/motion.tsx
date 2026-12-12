@@ -10,18 +10,19 @@
  * not stutter when JavaScript is busy loading data.
  */
 import * as Device from 'expo-device';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   Animated,
   Easing,
   Platform,
   Pressable,
-  Text,
+  AppState,
+  useAnimatedValue,
+  View,
   type GestureResponderEvent,
   type Insets,
   type StyleProp,
-  type TextStyle,
   type ViewStyle,
 } from 'react-native';
 
@@ -65,59 +66,140 @@ export function setCalmMotion(v: boolean) {
 
 export const motionLevel = (): MotionLevel => (reduceMotion || calm ? 'off' : byDevice);
 
-export function useMotion(): MotionLevel {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => {
-        subs.delete(f);
-      };
-    },
-    motionLevel,
-  );
+function subscribe(listener: () => void) {
+  subs.add(listener);
+  return () => {
+    subs.delete(listener);
+  };
 }
 
-/** Ease-out with a long soft tail: quick at first, then it settles. cubic-bezier(0.22, 1, 0.36, 1). */
-export const SETTLE = Easing.bezier(0.22, 1, 0.36, 1);
-const EASE_OUT = SETTLE;
-/** Springs tuned just under critical damping (about 0.9): they glide to rest without a visible wobble. */
-export const GLIDE = { stiffness: 260, damping: 30, mass: 1, useNativeDriver: true } as const;
-/** The same, a little slower: for things that travel, like a tab pill or a sheet. */
-export const GLIDE_SOFT = { stiffness: 200, damping: 25, mass: 1, useNativeDriver: true } as const;
+export function useMotion(): MotionLevel {
+  return useSyncExternalStore(subscribe, motionLevel);
+}
 
-/**
- * Fades a block in when it first appears, with a small lift on capable phones. `index` staggers items of a list;
- * the cascade stops after eight items so long lists do not keep the user waiting.
- */
-export function FadeIn({
-  children,
-  index = 0,
-  delay = 0,
-  lift = 14,
-  style,
-}: {
+const settle = Easing.bezier(0.22, 1, 0.36, 1);
+const glide = Easing.bezier(0.2, 0.8, 0.2, 1);
+
+export function transition(value: Animated.Value, toValue: number, duration: number, easing = glide) {
+  return Animated.timing(value, { toValue, duration, easing, useNativeDriver: true, isInteraction: false });
+}
+
+// Include the stagger in the native timing curve so no JS timer is needed.
+function delayed(curve: (t: number) => number, duration: number, offset: number) {
+  if (!offset) return curve;
+  return (t: number) => curve(Math.max(0, (t * (duration + offset) - offset) / duration));
+}
+
+/** Animate changes from the current position. A supplied entrance delay also animates from zero on mount. */
+export function useMotionTarget(target: number, duration = 240, entranceDelay?: number) {
+  const level = useMotion();
+  const initial = entranceDelay !== undefined && level === 'full' ? 0 : target;
+  const wait = useRef(entranceDelay ?? 0);
+  const value = useAnimatedValue(initial);
+  const settled = useRef<number | null>(initial);
+  useEffect(() => {
+    const offset = wait.current;
+    wait.current = 0;
+    if (settled.current === target) return;
+    if (level !== 'full') {
+      settled.current = target;
+      value.setValue(target);
+      return;
+    }
+    settled.current = null;
+    const animation = transition(value, target, duration + offset, delayed(glide, duration, offset));
+    animation.start(({ finished }) => {
+      if (finished) settled.current = target;
+    });
+    return () => animation.stop();
+  }, [value, target, duration, level]);
+  return value;
+}
+
+/** A small accent only when an icon changes state, never when scrolling into view. */
+export function SelectionPop({ selected, children }: { selected: boolean; children: ReactNode }) {
+  const progress = useMotionTarget(selected ? 1 : 0, 290);
+  const scale = useMemo(() => progress.interpolate({
+    inputRange: [0, 0.6, 0.8, 1],
+    outputRange: [1, 1.08, 1.16, 1],
+  }), [progress]);
+  return <Animated.View style={{ transform: [{ scale }] }}>{children}</Animated.View>;
+}
+
+/** Keep overlays alive through their exit, reversing from the current position if reopened. */
+export function usePresence(visible: boolean, enterMs: number, exitMs: number) {
+  const level = useMotion();
+  const [mounted, setMounted] = useState(visible);
+  const value = useAnimatedValue(0);
+  useEffect(() => {
+    if (level === 'off') {
+      value.setValue(visible ? 1 : 0);
+      setMounted(visible);
+      return;
+    }
+    if (!visible && !mounted) return;
+    if (visible && !mounted) {
+      setMounted(true);
+      return;
+    }
+    const duration = visible ? enterMs : exitMs;
+    const animation = transition(value, visible ? 1 : 0, level === 'lite' ? 140 : duration, visible ? glide : Easing.in(Easing.quad));
+    let active = true;
+    animation.start(({ finished }) => {
+      if (active && finished && !visible) setMounted(false);
+    });
+    return () => {
+      active = false;
+      animation.stop();
+    };
+  }, [visible, mounted, level, value, enterMs, exitMs]);
+  return { mounted: level === 'off' ? visible : mounted, value, level };
+}
+
+/** Bake the short stagger into the native easing curve, avoiding a JS timer per row. */
+export function useEntrance(index = 0, delay = 0) {
+  const level = useMotion();
+  const [wait] = useState(() => Math.min(180, Math.max(0, delay + index * 26)));
+  const value = useAnimatedValue(level === 'off' ? 1 : 0);
+  useEffect(() => {
+    if (level === 'off') {
+      value.setValue(1);
+      return;
+    }
+    const offset = level === 'full' ? wait : 0;
+    const duration = level === 'full' ? 340 : 150;
+    const animation = transition(value, 1, duration + offset, delayed(settle, duration, offset));
+    animation.start();
+    return () => animation.stop();
+  }, [value, level, wait]);
+  return { value, level };
+}
+
+type FadeProps = {
   children: ReactNode;
   index?: number;
   delay?: number;
   lift?: number;
   style?: StyleProp<ViewStyle>;
-}) {
-  const level = useMotion();
-  const v = useRef(new Animated.Value(level === 'off' ? 1 : 0)).current;
-  useEffect(() => {
-    if (level === 'off') {
-      v.setValue(1);
-      return;
-    }
-    const wait = level === 'full' ? delay + Math.min(index, 8) * 50 : Math.min(delay, 80);
-    const a = Animated.timing(v, { toValue: 1, duration: level === 'full' ? 560 : 220, delay: wait, easing: EASE_OUT, useNativeDriver: true });
-    a.start();
-    return () => a.stop();
-    // Runs once: the block animates in when it mounts, later re-renders keep it still.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const transform = level === 'full' ? [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [lift, 0] }) }] : [];
-  return <Animated.View style={[style, { opacity: v, transform }]}>{children}</Animated.View>;
+};
+
+export function FadeIn(props: FadeProps) {
+  // Decide once so reordering a list never remounts a row or restarts its entrance.
+  const [animate] = useState(() => {
+    const level = motionLevel();
+    return (props.index ?? 0) < (level === 'full' ? 6 : level === 'lite' ? 2 : 0);
+  });
+  return animate ? <Entrance {...props} /> : <View style={props.style}>{props.children}</View>;
+}
+
+function Entrance({ children, index, delay, lift = 10, style }: FadeProps) {
+  const { value, level } = useEntrance(index, delay);
+  const translateY = useMemo(() => value.interpolate({ inputRange: [0, 1], outputRange: [lift, 0] }), [value, lift]);
+  return (
+    <Animated.View style={[style, { opacity: value }, level === 'full' && lift !== 0 && { transform: [{ translateY }] }]}>
+      {children}
+    </Animated.View>
+  );
 }
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -132,7 +214,7 @@ export function Tap({
   onLongPress,
   disabled,
   style,
-  scaleTo = 0.97,
+  scaleTo = 0.978,
   hitSlop,
   accessibilityRole,
   accessibilityLabel,
@@ -150,59 +232,66 @@ export function Tap({
   accessibilityState?: { selected?: boolean; disabled?: boolean };
 }) {
   const level = useMotion();
-  const s = useRef(new Animated.Value(1)).current;
-  const to = (value: number) => {
-    if (level === 'off') return;
-    // Sinks quickly under the finger, then glides back without a bounce.
-    if (level === 'full' && value === 1) Animated.spring(s, { toValue: 1, ...GLIDE }).start();
-    else Animated.timing(s, { toValue: value, duration: level === 'full' ? 110 : 90, easing: SETTLE, useNativeDriver: true }).start();
+  const feedback = useAnimatedValue(1);
+  useEffect(() => {
+    if (disabled || level === 'off') feedback.setValue(1);
+  }, [disabled, level, feedback]);
+  const press = (down: boolean) => {
+    if (level === 'off' || disabled) return;
+    const pressed = level === 'full' ? scaleTo : 0.76;
+    transition(feedback, down ? pressed : 1, down ? 85 : 210, settle).start();
   };
   return (
     <AnimatedPressable
       onPress={disabled ? undefined : onPress}
       onLongPress={onLongPress}
-      onPressIn={() => to(scaleTo)}
-      onPressOut={() => to(1)}
+      onPressIn={() => press(true)}
+      onPressOut={() => press(false)}
       disabled={disabled}
       hitSlop={hitSlop}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={accessibilityState}
-      style={[style, { transform: [{ scale: s }] }]}
+      style={[style, level === 'full' && { transform: [{ scale: feedback }] }, level === 'lite' && !disabled && { opacity: feedback }]}
     >
       {children}
     </AnimatedPressable>
   );
 }
 
-/** Animates 0 → `on` (0 or 1) for things that switch, like the active tab or a selected chip. */
-export function useSwitch(on: boolean) {
-  const level = useMotion();
-  const v = useRef(new Animated.Value(on ? 1 : 0)).current;
-  useEffect(() => {
-    if (level === 'off') v.setValue(on ? 1 : 0);
-    else if (level === 'full') Animated.spring(v, { toValue: on ? 1 : 0, ...GLIDE_SOFT }).start();
-    else Animated.timing(v, { toValue: on ? 1 : 0, duration: 160, easing: SETTLE, useNativeDriver: true }).start();
-  }, [on, level, v]);
-  return v;
-}
+// Loading placeholders share one native loop. Release it when the last placeholder
+// disappears, and pause it while the app is in the background.
+const pulse = new Animated.Value(0);
+const pulseOpacity = pulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.6, 1, 0.6] });
+let placeholders = 0;
+let stopPulse: (() => void) | undefined;
 
-/** A number that counts up to its value, on capable phones; the others show it at once. */
-export function CountUp({ value, format, style }: { value: number; format: (n: number) => string; style?: StyleProp<TextStyle> }) {
+export function useSkeletonOpacity() {
   const level = useMotion();
-  const [shown, setShown] = useState(level === 'full' ? 0 : value);
   useEffect(() => {
-    if (level !== 'full') {
-      setShown(value);
-      return;
+    if (level !== 'full') return;
+    if (++placeholders === 1) {
+      const loop = Animated.loop(transition(pulse, 1, 1600, (t) => t - Math.sin(4 * Math.PI * t) / (4 * Math.PI)));
+      const sync = (state: string | null) => {
+        loop.stop();
+        if (state === 'active' || state === null) {
+          loop.reset();
+          loop.start();
+        }
+      };
+      sync(AppState.currentState ?? null);
+      const subscription = AppState.addEventListener('change', sync);
+      stopPulse = () => {
+        subscription.remove();
+        loop.stop();
+      };
     }
-    const v = new Animated.Value(0);
-    const id = v.addListener(({ value: n }) => setShown(n));
-    Animated.timing(v, { toValue: value, duration: 700, easing: EASE_OUT, useNativeDriver: false }).start(() => setShown(value));
     return () => {
-      v.removeListener(id);
-      v.stopAnimation();
+      if (--placeholders === 0) {
+        stopPulse?.();
+        stopPulse = undefined;
+      }
     };
-  }, [value, level]);
-  return <Text style={style}>{format(shown)}</Text>;
+  }, [level]);
+  return level === 'full' ? pulseOpacity : 0.8;
 }

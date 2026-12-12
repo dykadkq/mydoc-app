@@ -8,7 +8,7 @@ import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
 import { Async, Avatar, Card, Chip, DemoBadge, Empty, ProgressBar, Row, Screen, Section, Skeleton, Stat, Txt } from '@/ui/kit';
 import { ManagerBar, useManagerClinics } from '@/ui/managerbar';
-import { CountUp, FadeIn } from '@/ui/motion';
+import { FadeIn } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
 const visits = (n: number) => plural(n, tr('приём'), tr('приёма'), tr('приёмов'));
@@ -61,8 +61,8 @@ export default function Pulse() {
                 <Txt v="small" color="#FFFFFFB3">
                   {p.isToday ? tr('Загрузка врачей сегодня') : tr('Загрузка врачей, {0}', longDate(p.date))}
                 </Txt>
-                <CountUp value={Math.round(p.load * 100)} format={(n) => `${Math.round(n)}%`} style={t.text('display', { color: '#FFFFFF', fontSize: 44, lineHeight: 52 })} />
-                <ProgressBar value={p.load} color="#FFFFFF" height={10} />
+                <Txt v="display" color="#FFFFFF" style={{ fontSize: 44, lineHeight: 52 }}>{Math.round(p.load * 100)}%</Txt>
+                <ProgressBar value={p.load} color="#FFFFFF" trackColor="#FFFFFF40" height={10} animate />
                 <Txt v="small" color="#FFFFFFCC" style={{ marginTop: 10 }}>
                   {p.doctors.length ? tr('Занято {0} из {1} рабочего времени', duration(p.doctors.reduce((a, d) => a + d.bookedMin, 0)), duration(p.doctors.reduce((a, d) => a + d.workMin, 0))) : tr('В этот день врачи не принимают')}
                 </Txt>
@@ -117,7 +117,7 @@ export default function Pulse() {
                                 {Math.round(d.load * 100)}%
                               </Txt>
                             </Row>
-                            <ProgressBar value={d.load} color={d.load > 0.85 ? t.c.coral : t.c.primary} />
+                            <ProgressBar value={d.load} animate={i < 6} index={i} color={d.load > 0.85 ? t.c.coral : t.c.primary} />
                             <Txt v="small">
                               {visits(d.visits)} · {money(d.revenue)}
                               {d.freeMin ? ` · ${tr('свободно {0}', duration(d.freeMin))}` : ''}
