@@ -11,8 +11,10 @@ import { firstName, longDate, money, years } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
 import { Avatar, Button, Card, Chip, Divider, Icon, Row, Screen, Section, TimeChip, Txt, useToast } from '@/ui/kit';
+import { FadeIn } from '@/ui/motion';
 import { SIGN_IN_HREF, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
+import { VisitPrep } from '@/ui/visit-prep';
 
 type Params = {
   clinicId: string;
@@ -28,6 +30,7 @@ type Params = {
   branchName?: string;
   clinicName?: string;
   moveId?: string;
+  moveChild?: string;
 };
 
 export default function Confirm() {
@@ -131,11 +134,13 @@ export default function Confirm() {
     }
   };
 
+  const recipient = extra.data?.children.find((c) => c.id === forWhom);
+  const child = moving ? p.moveChild === '1' : recipient?.age != null ? recipient.age < 18 : recipient?.relation === 'child';
   const noCard = extra.data?.clinic && extra.data.clinic.hasCard === false;
   const anotherTime = () => {
     clearCache('slots:');
     router.replace({ pathname: '/doctor-page', params: {
-      clinicId: p.clinicId, branchId: p.branchId, doctorId: p.doctorId, serviceId: p.serviceId, date, moveId: p.moveId ?? '',
+      clinicId: p.clinicId, branchId: p.branchId, doctorId: p.doctorId, serviceId: p.serviceId, date, moveId: p.moveId ?? '', moveChild: p.moveChild ?? '',
     } });
   };
   const footer = overlap ? (
@@ -164,23 +169,25 @@ export default function Confirm() {
       </Card>
 
       {checked?.error ? (
-        <Card tone="amber" style={{ marginTop: 12, gap: 9 }} padding={14}>
-          <Row align="flex-start">
-            <Icon name="alert-circle-outline" size={21} color={t.c.amberInk} />
-            <Txt v="bodyStrong" color={t.c.amberInk} style={{ flex: 1 }}>{errorText(checked.error)}</Txt>
-          </Row>
-          {overlap?.clinicName ? (
-            <Txt v="caption" color={t.c.amberInk}>{overlap.clinicName} · {overlap.from}–{overlap.to}</Txt>
-          ) : null}
-          {suggestions.length ? (
-            <>
-              <Txt v="caption" color={t.c.amberInk}>{tr('Свободно у этого врача')} · {longDate(suggestions[0].date)}</Txt>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {suggestions.map((slot) => <TimeChip key={slot.date + slot.time} onTint time={slot.time} onPress={() => setSlot(slot)} />)}
-              </View>
-            </>
-          ) : null}
-        </Card>
+        <FadeIn lift={5}>
+          <Card tone="amber" style={{ marginTop: 12, gap: 9 }} padding={14}>
+            <Row align="flex-start">
+              <Icon name="alert-circle-outline" size={21} color={t.c.amberInk} />
+              <Txt v="bodyStrong" color={t.c.amberInk} style={{ flex: 1 }}>{errorText(checked.error)}</Txt>
+            </Row>
+            {overlap?.clinicName ? (
+              <Txt v="caption" color={t.c.amberInk}>{overlap.clinicName} · {overlap.from}–{overlap.to}</Txt>
+            ) : null}
+            {suggestions.length ? (
+              <>
+                <Txt v="caption" color={t.c.amberInk}>{tr('Свободно у этого врача')} · {longDate(suggestions[0].date)}</Txt>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {suggestions.map((slot) => <TimeChip key={slot.date + slot.time} onTint time={slot.time} onPress={() => setSlot(slot)} />)}
+                </View>
+              </>
+            ) : null}
+          </Card>
+        </FadeIn>
       ) : null}
 
       {moving ? (
@@ -202,6 +209,8 @@ export default function Confirm() {
           </View>
         </>
       ) : null}
+
+      <VisitPrep services={[p.serviceName]} child={child} />
 
       {!guest ? (
         <>

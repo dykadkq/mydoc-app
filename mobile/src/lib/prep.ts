@@ -1,34 +1,46 @@
-/**
- * «Как подготовиться»: a short reminder before a visit, picked by words in the service names.
- * General advice only, the clinic's own rules win; the sheet says so. Strings go through tr() for Kazakh.
- */
-import { tr } from '@/i18n';
+/** The catalogue supplies names, not individual fasting or medication instructions. */
+const tips = {
+  id: { icon: 'id-card-outline', text: 'Возьмите удостоверение личности.' },
+  child: { icon: 'people-outline', text: 'Возьмите своё удостоверение и документ ребёнка.' },
+  consult: { icon: 'documents-outline', text: 'Подготовьте прошлые заключения и список лекарств, которые принимаете.' },
+  results: { icon: 'documents-outline', text: 'Возьмите направление и прошлые результаты, если они есть.' },
+  blood: { icon: 'water-outline', text: 'Уточните в лаборатории, нужно ли сдавать кровь натощак. Если да, удобнее выбрать утро.' },
+  abdomen: { icon: 'restaurant-outline', text: 'Уточните в клинике, нужно ли прийти на УЗИ натощак и можно ли пить воду.' },
+  bladder: { icon: 'water-outline', text: 'Спросите в клинике, нужно ли наполнять мочевой пузырь перед УЗИ.' },
+  pregnancy: { icon: 'book-outline', text: 'Возьмите обменную карту, если она есть.' },
+  certificate: { icon: 'camera-outline', text: 'Уточните, нужна ли для справки 075/у фотография 3×4.' },
+  otherCertificate: { icon: 'document-text-outline', text: 'Уточните в клинике, какие документы нужны для справки.' },
+  ecg: { icon: 'pulse-outline', text: 'Возьмите прошлые ЭКГ и список лекарств, которые принимаете.' },
+  urine: { icon: 'flask-outline', text: 'Уточните в лаборатории, как собрать и когда доставить образец мочи.' },
+  swab: { icon: 'flask-outline', text: 'Заранее спросите в клинике, как подготовиться к взятию мазка.' },
+  pediatric: { icon: 'book-outline', text: 'Возьмите прививочный паспорт ребёнка, если он есть.' },
+} as const;
 
-type Rule = { match: RegExp; tips: string[] };
+type Tip = keyof typeof tips;
 
-const RULES: Rule[] = [
-  {
-    match: /узи.*(брюш|печен|желч|поджелуд)|брюшн/i,
-    tips: ['Натощак: не ешьте 6–8 часов до исследования, воду пить можно.', 'Накануне откажитесь от газированных напитков, бобовых и капусты.'],
-  },
-  { match: /узи.*почек|почк/i, tips: ['За 40 минут до исследования выпейте 0,5–1 л воды.'] },
-  { match: /малого таза|мочевого пузыря/i, tips: ['Мочевой пузырь должен быть наполнен: за час выпейте около литра воды и не ходите в туалет.'] },
-  { match: /скрининг|беремен/i, tips: ['Возьмите обменную карту и результаты прошлых исследований.'] },
-  { match: /075|справк/i, tips: ['Возьмите удостоверение личности.', 'Для справки 075/у нужна фотография 3×4.'] },
-  {
-    match: /экг|кардио/i,
-    tips: ['За 2 часа до приёма не пейте кофе и не курите.', 'Придите на 10 минут раньше, чтобы отдохнуть перед замером давления и ЭКГ.', 'Возьмите прошлые ЭКГ и список лекарств, которые принимаете.'],
-  },
-  { match: /оак|кров|хгч|(^|\s)лг(\s|$)|биохим/i, tips: ['Кровь сдают натощак: 8–12 часов без еды, воду пить можно.', 'Накануне без жирной еды, алкоголя и тяжёлых тренировок.'] },
-  { match: /оам|анализ мочи/i, tips: ['Нужна утренняя порция мочи в стерильном контейнере из аптеки.'] },
-  { match: /мазок|цитолог|впч/i, tips: ['За 2 дня до мазка не используйте вагинальные средства и не проводите спринцевание.'] },
-  { match: /педиатр|детск/i, tips: ['Возьмите свидетельство о рождении ребёнка и прививочный паспорт.'] },
+const rules: [RegExp, Tip][] = [
+  [/(?:узи|ультразвук|ультразвуков).*(?:брюш|обп|печ[её]н|ж[её]лч|поджелуд)/i, 'abdomen'],
+  [/(?:узи|ультразвук|ультразвуков).*(?:поч(?:ек|к)|малого таза|мочевого пузыря|омт)/i, 'bladder'],
+  [/беремен|пренатальн|акушерск/i, 'pregnancy'],
+  [/(^|\D)075(?!\d)/i, 'certificate'],
+  [/справк/i, 'otherCertificate'],
+  [/экг|электрокардиогра|кардиолог/i, 'ecg'],
+  [/(?:^|[^а-яё])(?:оак|хгч|лг)(?![а-яё])|биохим|кров[иь](?![а-яё])|глюкоз|липидограм/i, 'blood'],
+  [/(?:^|[^а-яё])оам(?![а-яё])|анализ мочи/i, 'urine'],
+  [/маз(?:ок|ка|ки)|цитолог|впч/i, 'swab'],
+  [/педиатр/i, 'pediatric'],
 ];
 
-/** Tips for these services, without repeats; empty when nothing special is needed. */
-export function visitPrep(serviceNames: string[]): string[] {
-  const text = serviceNames.join(' · ');
-  const out: string[] = [];
-  for (const r of RULES) if (r.match.test(text)) for (const tip of r.tips) if (!out.includes(tip)) out.push(tip);
-  return out.map((tip) => tr(tip));
+/** Match each service separately so unrelated names cannot form a new instruction together. */
+export function visitPrep(services: string[], child = false) {
+  const pediatric = services.some((name) => /педиатр|детск(?:ий|ая|ое|ого|ому)|для детей/i.test(name));
+  const selected = new Set<Tip>([child || pediatric ? 'child' : 'id']);
+  for (const name of services) {
+    for (const [pattern, key] of rules) if (pattern.test(name)) selected.add(key);
+  }
+  if (selected.has('certificate')) selected.delete('otherCertificate');
+  if (selected.size === 1) {
+    selected.add(services.some((name) => /при[её]м|осмотр|консультац/i.test(name)) ? 'consult' : 'results');
+  }
+  return [...selected].map((key) => tips[key]);
 }

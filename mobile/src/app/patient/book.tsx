@@ -1,15 +1,15 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
 
 import type { Doctor, Service, Slots } from '@/api/types';
 import { tr } from '@/i18n';
-import { addDays, chipDay, longDate, money, plural, todayYmd } from '@/lib/format';
+import { addDays, longDate, money, plural, todayYmd } from '@/lib/format';
 import { defaultPlace, getDoctors, getServices, getSlots, mainService, type Place } from '@/lib/catalog';
 import { useLoad } from '@/lib/useLoad';
 import { favKey, toggleFavorite, useFavorites } from '@/lib/favorites';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Button, Card, CategoryArt, Chip, Empty, ErrorBox, Field, Icon, Row, Screen, Section, Sheet, Skeleton, TimeChip, Txt } from '@/ui/kit';
+import { Async, Avatar, Button, Card, CategoryArt, Chip, DayChip, Empty, ErrorBox, Field, Icon, Row, Screen, Section, Sheet, Skeleton, TimeChip, TimePlaceholder, Txt } from '@/ui/kit';
 import { confirmHref } from '@/ui/offers';
 import { PlaceButton, PlaceSheet } from '@/ui/place';
 import { FadeIn, SelectionPop, Tap } from '@/ui/motion';
@@ -64,14 +64,15 @@ export default function Book() {
   };
 
   // Keep the placeholders until the first branch is known. An empty list means the server returned no results.
+  const placeKey = place ? `${place.clinic.id}:${place.branch.id}` : '';
   const services = useLoad<Service[] | undefined>(
     async () => (place ? getServices(api, { clinicId: place.clinic.id, branchId: place.branch.id }) : undefined),
-    [place?.clinic.id, place?.branch.id, tick],
+    [tick], { key: placeKey },
   );
 
   const doctors = useLoad<Doctor[] | undefined>(
     async () => (place ? getDoctors(api, { clinicId: place.clinic.id, branchId: place.branch.id, serviceId: serviceId ?? undefined }) : undefined),
-    [place?.clinic.id, place?.branch.id, serviceId, tick],
+    [tick], { key: `${placeKey}:${serviceId}` },
   );
 
   const categories = useMemo(() => [...new Set((services.data ?? []).map((s) => s.categoryName))], [services.data]);
@@ -197,10 +198,7 @@ export default function Book() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 16 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
         <Chip label={favCount ? tr('Избранные ({0})', String(favCount)) : tr('Избранные')} icon={onlyFav ? 'heart' : 'heart-outline'} selected={onlyFav} onPress={() => setOnlyFav(!onlyFav)} />
         <Chip label={tr('Ближайшее')} selected={day === NEAREST} onPress={() => setDay(NEAREST)} />
-        {days.map((d) => {
-          const c = chipDay(d);
-          return <Chip key={d} label={c.top} sub={c.bottom} selected={day === d} onPress={() => setDay(d)} />;
-        })}
+        {days.map((d) => <DayChip key={d} day={d} selected={day === d} onSelect={setDay} />)}
       </ScrollView>
 
       <Section
@@ -288,26 +286,28 @@ function CategoryTile({ name, index, selected, onPress, all }: { name: string; i
  * A doctor with free times right in the card, as in the reference: the nearest day (or the chosen one),
  * its times as chips, a tap on a time goes straight to the confirmation.
  */
-function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor: Doctor; service: Service | null; day?: string }) {
+const DoctorSlotsCard = memo(function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor: Doctor; service: Service | null; day?: string }) {
   const router = useRouter();
   const t = useTheme();
   const { api } = useApp();
-  const [expanded, setExpanded] = useState(false);
+  const slotKey = [place.clinic.id, place.branch.id, doctor.id, service?.id, day].join(':');
+  const [expandedKey, setExpandedKey] = useState('');
+  const expanded = expandedKey === slotKey;
   const fav = favKey(place.clinic.id, doctor.id);
   const isFav = useFavorites().has(fav);
 
   const data = useLoad<{ service: Service | undefined; slots: Slots | null }>(
     async () => {
       const own = await getServices(api, { clinicId: place.clinic.id, branchId: place.branch.id, doctorId: doctor.id });
-      const svc = (service && own.find((s) => s.id === service.id)) || mainService(own);
+      const svc = service ? own.find((s) => s.id === service.id) : mainService(own);
       if (!svc) return { service: undefined, slots: null };
       const slots = await getSlots(api, { clinicId: place.clinic.id, branchId: place.branch.id, serviceId: svc.id, doctorId: doctor.id, date: day });
       return { service: svc, slots };
     },
-    [place.clinic.id, place.branch.id, doctor.id, service?.id, day],
+    [], { key: slotKey },
   );
 
-  const svc = data.data?.service;
+  const svc = data.data?.service ?? service;
   const slots = data.data?.slots;
   const times = slots?.date && (!day || slots.date === day) ? slots.times : [];
   const shown = expanded ? times : times.slice(0, 8);
@@ -364,10 +364,10 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
       <View style={{ height: 1, backgroundColor: t.c.line, marginVertical: 12 }} />
 
       {data.loading ? (
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Skeleton height={38} width={70} radius={14} />
-          <Skeleton height={38} width={70} radius={14} />
-          <Skeleton height={38} width={70} radius={14} />
+        <View style={{ gap: 10 }}>
+          <Skeleton height={16} width="65%" />
+          <TimePlaceholder count={Math.min(data.previous?.slots?.times.length ?? 0, 9)} />
+          <Skeleton height={18} width={90} />
         </View>
       ) : data.error ? (
         <Pressable onPress={() => void data.reload()}>
@@ -383,7 +383,7 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
               {longDate(slots!.date!)} · {place.branch.address ?? place.branch.name}
             </Txt>
           </Row>
-          <FadeIn lift={6} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <FadeIn key={slotKey} lift={6} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {shown.map((time) => (
               <TimeChip
                 key={time}
@@ -409,11 +409,11 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
               />
             ))}
             {times.length > 8 && !expanded ? (
-              <Pressable onPress={() => setExpanded(true)} style={{ height: 38, paddingHorizontal: 12, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: t.c.surfaceAlt }}>
+              <Tap onPress={() => setExpandedKey(slotKey)} accessibilityRole="button" style={{ height: 38, paddingHorizontal: 12, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: t.c.surfaceAlt }}>
                 <Txt v="label" color={t.c.slate}>
                   {tr('Ещё {0}', times.length - 8)}
                 </Txt>
-              </Pressable>
+              </Tap>
             ) : null}
           </FadeIn>
           <Pressable onPress={openDoctor} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 }} hitSlop={6}>
@@ -438,7 +438,7 @@ function DoctorSlotsCard({ place, doctor, service, day }: { place: Place; doctor
       )}
     </Card>
   );
-}
+});
 
 type TriageAnswer = { urgent: string | null; matches: { specialty: string; search: string; because: string[] }[] };
 

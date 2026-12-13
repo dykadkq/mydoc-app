@@ -217,7 +217,7 @@ export type Schedule = { date: string; workHours: { from: string; to: string }[]
 
 export type PatientInfo = { id: number; fio: string; dob?: string | null; age?: number | null; sex?: string | null; phone?: string | null; iin?: string | null };
 
-export type PatientCard = { patient: PatientInfo; appointments: Appointment[]; visits: Visit[] };
+export type PatientCard = { patient: PatientInfo; appointments: Appointment[]; visits: Visit[]; labs?: LabOrder[] };
 
 export type TemplateField = { id: string; label: string; type: 'text' | 'multiline' | 'number' | 'select' | 'date' | string; required?: boolean; options?: string[]; unit?: string; hint?: string };
 

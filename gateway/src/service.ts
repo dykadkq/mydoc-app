@@ -1249,7 +1249,11 @@ export class Gateway {
     return result;
   }
 
-  /** Lab results: MyDoc API v1.1 has no such method, so a stub answers in its place (see stubs.ts). */
+  /** Only demo cards can receive generated values. Live clinics have no lab feed yet. */
+  private cardLabs(c: ClinicRuntime, patientId: number, today: string) {
+    return c.api.mode === 'demo' ? labsFor(c.id, c.name, patientId, today) : [];
+  }
+
   async patientLabs(s: Session) {
     if (s.role === 'guest') return [];
     this.patientOnly(s);
@@ -1257,7 +1261,7 @@ export class Gateway {
     return Object.entries(s.links)
       .flatMap(([clinicId, patientId]) => {
         const c = this.deps.clinics.find((x) => x.id === clinicId);
-        return c ? labsFor(c.id, c.name, patientId, today) : [];
+        return c ? this.cardLabs(c, patientId, today) : [];
       })
       .sort((a, b) => b.date.localeCompare(a.date));
   }
@@ -1899,6 +1903,7 @@ export class Gateway {
         phone: p.phone ? '+' + normPhone(p.phone) : null,
         iin: p.iin,
       },
+      labs: this.cardLabs(c, patientId, today),
       appointments: journal.map((j) => this.toAppointment(c, j, d)).sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom)),
       visits: visits.map((v) => this.toVisit(c, v, d, journal)).sort((a, b) => b.date.localeCompare(a.date)),
     };

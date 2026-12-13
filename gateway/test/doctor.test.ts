@@ -138,3 +138,36 @@ test('doctor search: by IIN, phone or name, only among their own patients', asyn
   const patient = await login('patient', '77000000001');
   assert.equal((await call('GET', '/doctor/clinics/samal/patients/search?q=900515400017', { token: patient })).status, 403);
 });
+
+test('doctor receives the same demo lab orders as the patient, limited to the opened clinic card', async () => {
+  const { call, login } = setup();
+  const doctor = await login('doctor', KIM);
+  const patient = await login('patient', '77000000001');
+  const orders = (await call('GET', '/patient/labs', { token: patient })).body;
+  const path = '/doctor/clinics/samal/patients/123';
+  const card = (await call('GET', path, { token: doctor })).body;
+  assert.equal(card.patient.sex, 'f');
+  assert.equal(card.labs.length, 3);
+  assert.deepEqual(card.labs, orders.filter((o: any) => o.clinicId === 'samal'));
+  assert.ok(card.labs.every((o: any) => o.stub === true));
+  assert.equal((await call('GET', path, { token: patient })).status, 403);
+  assert.equal((await call('GET', '/doctor/clinics/bereke/patients/555', { token: doctor })).status, 403);
+  const other = await call('GET', '/doctor/clinics/samal/patients/124', { token: doctor });
+  assert.equal(other.status, 403);
+  assert.equal(other.body.labs, undefined);
+});
+
+test('live clinic cards never mix synthetic lab measurements into real histories', async () => {
+  const { call, login, gateway } = setup();
+  const doctor = await login('doctor', KIM);
+  const patient = await login('patient', '77000000001');
+  const api = (gateway as any).deps.clinics.find((c: any) => c.id === 'samal').api;
+  // Use the in-memory clinic and exercise the live policy without a network call.
+  api.mode = 'live';
+  const card = await call('GET', '/doctor/clinics/samal/patients/123', { token: doctor });
+  assert.equal(card.status, 200);
+  assert.deepEqual(card.body.labs, []);
+  const orders = (await call('GET', '/patient/labs', { token: patient })).body;
+  assert.ok(orders.length > 0);
+  assert.ok(orders.every((o: any) => o.clinicId === 'bereke'));
+});

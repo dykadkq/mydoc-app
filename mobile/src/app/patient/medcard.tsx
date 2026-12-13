@@ -7,8 +7,9 @@ import { tr } from '@/i18n';
 import { firstName, monthYear } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { Async, Card, Chip, Empty, Icon, Screen, Section, Skeleton, Txt, type IconName } from '@/ui/kit';
+import { Async, Card, Chip, Empty, Icon, Screen, Segmented, Skeleton, Txt, type IconName } from '@/ui/kit';
 import { FadeIn } from '@/ui/motion';
+import { Prescriptions } from '@/ui/prescriptions';
 import { SignInCard, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 import { VisitRow } from '@/ui/visits';
@@ -28,21 +29,24 @@ export default function Medcard() {
   // Family mode: «Я» or a relative whose records are open to this account; their cards may be in several clinics.
   const family = useLoad(() => api.get<Child[]>('/patient/children').catch(() => [] as Child[]), [tick]);
   const people = groupPeople((family.data ?? []).filter((c) => c.access === 'confirmed'));
+  const [tab, setTab] = useState<'visits' | 'plans'>('visits');
   const [who, setWho] = useState<string | null>(null);
   const person = people.find((x) => x.key === who) ?? null;
   const visits = useLoad(
     async () => {
       if (!person) return api.get<Visit[]>('/patient/visits');
-      const lists = await Promise.all(person.cards.map((c) => api.get<Visit[]>(`/patient/children/${c.clinicId}/${c.id}/visits`).catch(() => [] as Visit[])));
+      // A failed clinic request must not look like an empty prescription history.
+      const lists = await Promise.all(person.cards.map((c) => api.get<Visit[]>(`/patient/children/${c.clinicId}/${c.id}/visits`)));
       return lists.flat().sort((a, b) => b.date.localeCompare(a.date));
     },
-    [tick, person?.key],
-    { focus: true },
+    [tick],
+    { focus: true, key: person ? JSON.stringify(person.cards.map((c) => [c.clinicId, c.id])) : 'self' },
   );
 
   const guest = useIsGuest();
   const groups: { month: string; items: Visit[] }[] = [];
-  for (const v of visits.data ?? []) {
+  const conclusions = tab === 'visits' ? visits.data ?? [] : [];
+  for (const v of conclusions) {
     const m = monthYear(v.date);
     const g = groups[groups.length - 1];
     if (g && g.month === m) g.items.push(v);
@@ -70,7 +74,7 @@ export default function Medcard() {
         {tr('Медкарта')}
       </Txt>
       <Txt v="caption" style={{ marginTop: 4 }}>
-        {person ? tr('Заключения: {0}', person.name) : tr('Заключения врачей из всех клиник MyDoc, где у вас есть карточка.')}
+        {person ? person.name : tr('Заключения врачей из всех клиник MyDoc, где у вас есть карточка.')}
       </Txt>
       {people.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 12 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
@@ -88,7 +92,8 @@ export default function Medcard() {
             {tr('Семья')}
           </Txt>
         </Card>
-        {EXTRA.map(([icon, label, href]) => (
+        {/* These endpoints only return the signed-in patient's own records. */}
+        {!person && EXTRA.map(([icon, label, href]) => (
           <Card key={label} padding={12} style={{ width: 128 }} onPress={() => router.push(href as never)}>
             <Icon name={icon} size={24} color={t.c.primaryInk} />
             <Txt v="label" style={{ marginTop: 14 }}>
@@ -98,10 +103,13 @@ export default function Medcard() {
         ))}
       </ScrollView>
 
-      {/* Diagnoses that concern relatives: only on the patient's own records, not a relative's. */}
-      {person ? null : <FamilyScreening />}
-
-      <Section title={tr('Заключения')} />
+      <View style={{ marginTop: 18, marginBottom: 10 }}>
+        <Segmented<'visits' | 'plans'> value={tab} onChange={setTab} options={[
+          { key: 'visits', label: tr('Заключения') },
+          { key: 'plans', label: tr('Назначения') },
+        ]} />
+      </View>
+      {!person && tab === 'visits' && <FamilyScreening />}
       <Async
         state={visits}
         skeleton={
@@ -111,8 +119,10 @@ export default function Medcard() {
           </View>
         }
       >
-        {() =>
-          groups.length ? (
+        {(records) =>
+          tab === 'plans' ? (
+            <Prescriptions visits={records} owner={person?.name ?? session?.name} />
+          ) : groups.length ? (
             groups.map((g) => (
               <View key={g.month}>
                 <Txt v="small" style={{ marginTop: 6, marginBottom: 8, textTransform: 'capitalize' }}>
@@ -120,7 +130,7 @@ export default function Medcard() {
                 </Txt>
                 <View style={{ gap: 10, marginBottom: 10 }}>
                   {g.items.map((v, i) => (
-                    <FadeIn key={`${v.clinicId}${v.id}`} index={i}>
+                    <FadeIn key={`${v.clinicId}:${v.id}`} index={i}>
                       <VisitRow v={v} owner={person?.name ?? session?.name} />
                     </FadeIn>
                   ))}

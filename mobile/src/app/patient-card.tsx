@@ -3,12 +3,13 @@ import { View } from 'react-native';
 
 import type { PatientCard } from '@/api/types';
 import { tr } from '@/i18n';
-import { fullDate, prettyPhone, relativeDay, shortFio, years } from '@/lib/format';
+import { fullDate, prettyPhone, years } from '@/lib/format';
+import { sexLabel } from '@/lib/records';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Badge, Button, Card, Divider, Row, Screen, Section, statusTone, Txt } from '@/ui/kit';
+import { Async, Avatar, Button, Card, Divider, Row, Screen, Txt } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
-import { VisitRow } from '@/ui/visits';
+import { PatientHistory } from '@/ui/patient-history';
 
 /** What a doctor sees about their own patient: data, past visits and protocols. Strangers' cards do not open. */
 export default function PatientCardScreen() {
@@ -16,7 +17,7 @@ export default function PatientCardScreen() {
   const router = useRouter();
   const t = useTheme();
   const { api, tick } = useApp();
-  const card = useLoad(() => api.get<PatientCard>(`/doctor/clinics/${p.clinicId}/patients/${p.patientId}`), [p.clinicId, p.patientId, tick]);
+  const card = useLoad(() => api.get<PatientCard>(`/doctor/clinics/${p.clinicId}/patients/${p.patientId}`), [tick], { key: `${p.clinicId}:${p.patientId}` });
 
   return (
     <Screen
@@ -43,7 +44,7 @@ export default function PatientCardScreen() {
                 <View style={{ flex: 1 }}>
                   <Txt v="heading">{c.patient.fio}</Txt>
                   <Txt v="caption">
-                    {[c.patient.age != null ? years(c.patient.age) : null, c.patient.sex === '1' ? tr('мужской') : c.patient.sex === '0' ? tr('женский') : null].filter(Boolean).join(', ')}
+                    {[c.patient.age != null ? years(c.patient.age) : null, tr(sexLabel(c.patient.sex))].filter(Boolean).join(', ')}
                   </Txt>
                 </View>
               </Row>
@@ -62,42 +63,7 @@ export default function PatientCardScreen() {
               />
             </Card>
 
-            {/* All of the patient's visits in this clinic, with other doctors too: so each line says who and where. */}
-            <Section title={tr('История записей')} />
-            {c.appointments.length ? (
-              <Card padding={6}>
-                {c.appointments.slice(0, 12).map((a, i) => (
-                  <View key={a.id} style={{ flexDirection: 'row', gap: 12, padding: 10, borderTopWidth: i ? 1 : 0, borderTopColor: t.c.line }}>
-                    <View style={{ width: 86 }}>
-                      <Txt v="label">{relativeDay(a.date)}</Txt>
-                      <Txt v="small">{a.timeFrom}</Txt>
-                    </View>
-                    <View style={{ flex: 1, gap: 3 }}>
-                      <Txt v="body" lines={2}>
-                        {a.services.map((s) => s.name).join(', ')}
-                      </Txt>
-                      <Txt v="small" lines={2}>
-                        {[a.doctorName ? shortFio(a.doctorName) : null, a.branchName].filter(Boolean).join(' · ')}
-                      </Txt>
-                      <Badge label={tr(a.statusLabel)} tone={statusTone(a.status)} />
-                    </View>
-                  </View>
-                ))}
-              </Card>
-            ) : (
-              <Txt v="caption">{tr('Записей пока нет')}</Txt>
-            )}
-
-            <Section title={tr('Протоколы')} />
-            {c.visits.length ? (
-              <View style={{ gap: 10 }}>
-                {c.visits.map((v) => (
-                  <VisitRow key={v.id} v={v} owner={c.patient.fio} />
-                ))}
-              </View>
-            ) : (
-              <Txt v="caption">{tr('Протоколов пока нет')}</Txt>
-            )}
+            <PatientHistory key={`${p.clinicId}:${p.patientId}`} card={c} />
             <Txt v="small" style={{ marginTop: 16 }}>
               {tr('Открытие карточки попадает в журнал действий клиники ({0}).', fullDate(new Date().toISOString().slice(0, 10)))}
             </Txt>

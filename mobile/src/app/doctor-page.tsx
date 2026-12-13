@@ -1,20 +1,20 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { ScrollView, View } from 'react-native';
 
 import { errorText } from '@/api/client';
-import type { Doctor, Service, Slots } from '@/api/types';
+import type { Doctor, Slots } from '@/api/types';
 import { tr } from '@/i18n';
 import { chipDay, duration, longDate, money, shortFio } from '@/lib/format';
 import { getBranches, getClinics, getDoctors, getServices, getSlots, mainService } from '@/lib/catalog';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Button, Card, Chip, Empty, Icon, Loading, Row, Screen, Section, Skeleton, TimeChip, Txt, useToast } from '@/ui/kit';
+import { Async, Avatar, Button, Card, DayChip, Empty, ErrorBox, Icon, Row, Screen, Section, Skeleton, TimeChip, TimePlaceholder, Txt, useToast } from '@/ui/kit';
 import { confirmHref } from '@/ui/offers';
-import { FadeIn } from '@/ui/motion';
+import { FadeIn, SelectionPop, Tap } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
-type Params = { clinicId: string; branchId: string; doctorId: string; serviceId?: string; date?: string; moveId?: string };
+type Params = { clinicId: string; branchId: string; doctorId: string; serviceId?: string; date?: string; moveId?: string; moveChild?: string };
 
 /** One doctor: services, days with free time and the times of the chosen day. Also used to move a visit. */
 export default function DoctorPage() {
@@ -27,8 +27,8 @@ export default function DoctorPage() {
   const branchId = Number(p.branchId);
   const doctorId = Number(p.doctorId);
   const moving = !!p.moveId;
-  const [serviceId, setServiceId] = useState<number | null>(p.serviceId ? Number(p.serviceId) : null);
-  const [date, setDate] = useState<string | undefined>(p.date || undefined);
+  const [pickedService, setPickedService] = useState<number | null>(p.serviceId ? Number(p.serviceId) : null);
+  const [requestedDate, setDate] = useState<string | undefined>(p.date || undefined);
   const [time, setTime] = useState<string | null>(null);
   const [waitBusy, setWaitBusy] = useState(false);
 
@@ -46,28 +46,32 @@ export default function DoctorPage() {
     [clinicId, branchId, doctorId],
   );
 
-  useEffect(() => {
-    if (!info.data || serviceId) return;
-    const s = mainService(info.data.services);
-    if (s) setServiceId(s.id);
-  }, [info.data, serviceId]);
-
+  const services = info.data?.services ?? [];
+  const service = pickedService ? services.find((s) => s.id === pickedService) : mainService(services);
+  const serviceId = service?.id;
+  // Keep "nearest" as one request. Echoing its date back to the API used to load the same grid twice.
+  const slotKey = [clinicId, branchId, doctorId, serviceId, requestedDate].join(':');
   const slots = useLoad<Slots | null>(
-    async () => (serviceId ? getSlots(api, { clinicId, branchId, serviceId, doctorId, date }) : null),
-    [serviceId, date],
+    async () => serviceId ? getSlots(api, { clinicId, branchId, serviceId, doctorId, date: requestedDate }) : null,
+    [], { key: slotKey },
   );
-
-  // The gateway answers with the nearest day when the asked one is empty: follow it.
-  useEffect(() => {
-    if (slots.data?.date && !date) setDate(slots.data.date);
-  }, [slots.data, date]);
-
-  const service: Service | undefined = info.data?.services.find((s) => s.id === serviceId);
-  const days = slots.data ? [...new Set([...(slots.data.availableDates ?? []), ...(slots.data.date ? [slots.data.date] : [])])].sort().slice(0, 30) : [];
+  const date = requestedDate ?? slots.data?.date ?? undefined;
+  const days = useMemo(() => {
+    const last = slots.previous;
+    if (!last) return [];
+    const dates = new Set(last.availableDates);
+    if (last.date) dates.add(last.date);
+    return [...dates].sort().slice(0, 30);
+  }, [slots.previous]);
   const times = slots.data?.date === date ? (slots.data?.times ?? []) : [];
 
+  const pickDate = useCallback((day: string) => {
+    setDate(day);
+    setTime(null);
+  }, []);
+
   const next = () => {
-    if (!info.data || !service || !date || !time) return;
+    if (!info.data || !service || !date || !time || !times.includes(time)) return;
     const href = confirmHref({
       clinicId,
       branchId,
@@ -82,7 +86,7 @@ export default function DoctorPage() {
       branchName: info.data.branch?.name,
       clinicName: info.data.clinic?.name ?? '',
     });
-    router.push({ ...href, params: { ...href.params, moveId: p.moveId ?? '' } });
+    router.push({ ...href, params: { ...href.params, moveId: p.moveId ?? '', moveChild: p.moveChild ?? '' } });
   };
 
   const joinWaitlist = async () => {
@@ -103,8 +107,10 @@ export default function DoctorPage() {
       title={moving ? tr('Перенос записи') : undefined}
       back
       footer={
-        time && date ? (
-          <Button title={moving ? tr('Перенести на {0}, {1}', chipDay(date).top.toLowerCase(), time) : tr('Записаться на {0}', time)} onPress={next} />
+        time && date && times.includes(time) ? (
+          <FadeIn lift={12}>
+            <Button title={moving ? tr('Перенести на {0}, {1}', chipDay(date).top.toLowerCase(), time) : tr('Записаться на {0}', time)} onPress={next} />
+          </FadeIn>
         ) : undefined
       }
     >
@@ -140,15 +146,21 @@ export default function DoctorPage() {
                   {d.services.map((s) => {
                     const on = s.id === serviceId;
                     return (
-                      <Pressable
+                      <Tap
                         key={s.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: on }}
+                        scaleTo={0.985}
                         onPress={() => {
-                          setServiceId(s.id);
+                          if (on) return;
+                          setPickedService(s.id);
                           setTime(null);
                         }}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18, backgroundColor: on ? t.c.primaryTint : t.c.surface, borderWidth: 1.6, borderColor: on ? t.c.primary : 'transparent' }}
                       >
-                        <Icon name={on ? 'radio-button-on' : 'radio-button-off'} size={20} color={on ? t.c.primary : t.c.mist} />
+                        <SelectionPop selected={on}>
+                          <Icon name={on ? 'radio-button-on' : 'radio-button-off'} size={20} color={on ? t.c.primary : t.c.mist} />
+                        </SelectionPop>
                         <View style={{ flex: 1 }}>
                           <Txt v="bodyStrong">{s.name}</Txt>
                           <Txt v="small">
@@ -156,7 +168,7 @@ export default function DoctorPage() {
                           </Txt>
                         </View>
                         <Txt v="bodyStrong">{money(s.price)}</Txt>
-                      </Pressable>
+                      </Tap>
                     );
                   })}
                 </View>
@@ -178,32 +190,20 @@ export default function DoctorPage() {
               <Skeleton height={64} />
             ) : days.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
-                {days.map((d2) => {
-                  const c = chipDay(d2);
-                  return (
-                    <Chip
-                      key={d2}
-                      label={c.top}
-                      sub={c.bottom}
-                      selected={d2 === date}
-                      onPress={() => {
-                        setDate(d2);
-                        setTime(null);
-                      }}
-                    />
-                  );
-                })}
+                {days.map((day) => <DayChip key={day} day={day} selected={day === date} onSelect={pickDate} />)}
               </ScrollView>
             ) : null}
 
             <Section title={date ? longDate(date) : tr('Время')} style={{ marginTop: 22 }} />
             {slots.loading ? (
-              <Loading compact />
+              <TimePlaceholder count={slots.previous?.times.length ?? 0} />
+            ) : slots.error ? (
+              <ErrorBox error={slots.error} onRetry={slots.reload} compact />
             ) : times.length ? (
               <>
-                <FadeIn key={date} lift={8} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <FadeIn key={slotKey} lift={6} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {times.map((x) => (
-                    <TimeChip key={x} time={x} selected={x === time} onPress={() => setTime(x)} />
+                    <Slot key={x} time={x} selected={x === time} onSelect={setTime} />
                   ))}
                 </FadeIn>
                 {/* The wanted time is taken: wait for it, the patient hears in WhatsApp when someone cancels. */}
@@ -230,3 +230,8 @@ export default function DoctorPage() {
     </Screen>
   );
 }
+
+// Tapping a time only updates the two affected chips, leaving the calendar in place.
+const Slot = memo(function Slot({ time, selected, onSelect }: { time: string; selected: boolean; onSelect: (time: string) => void }) {
+  return <TimeChip time={time} selected={selected} onPress={() => onSelect(time)} />;
+});

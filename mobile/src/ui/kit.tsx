@@ -1,7 +1,7 @@
 /** Building blocks shared by every screen: text, cards, buttons, chips, avatars, states and sheets. */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -26,7 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiError, errorText } from '@/api/client';
 import { tr } from '@/i18n';
-import { initials } from '@/lib/format';
+import { chipDay, initials } from '@/lib/format';
 import * as Haptics from 'expo-haptics';
 import { FadeIn, Tap, useMotionTarget, usePresence, useSkeletonOpacity } from '@/ui/motion';
 import { ANDROID_TEXT, MAX_FONT_SCALE, tintAt, useTheme, type Variant } from '@/ui/theme';
@@ -386,6 +386,25 @@ export function Chip({
       </Text>
       {sub ? <Text style={t.text('heading', { color: fg, fontSize: 17 })}>{sub}</Text> : null}
     </Tap>
+  );
+}
+
+/** Long date strips only need to repaint the two days whose selection changed. */
+export const DayChip = memo(function DayChip({ day, selected, onSelect }: { day: string; selected: boolean; onSelect: (day: string) => void }) {
+  const c = chipDay(day);
+  return <Chip label={c.top} sub={c.bottom} selected={selected} onPress={() => !selected && onSelect(day)} />;
+});
+
+/** Keep the previous grid's footprint while changing days. All placeholders share one animation. */
+export function TimePlaceholder({ count }: { count: number }) {
+  const t = useTheme();
+  const opacity = useSkeletonOpacity();
+  return (
+    <Animated.View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, opacity }}>
+      {Array.from({ length: count || 4 }, (_, i) => (
+        <View key={i} style={{ width: 70, height: 38, borderRadius: 14, backgroundColor: t.c.line }} />
+      ))}
+    </Animated.View>
   );
 }
 
