@@ -10,7 +10,7 @@ import { AppProvider, useApp } from '@/state/app';
 import { BrandMark } from '@/ui/brand';
 import { ToastProvider } from '@/ui/kit';
 import { useMotion } from '@/ui/motion';
-import { LockScreen, PinSetup } from '@/ui/pinpad';
+import { LockScreen, PinConfirm, PinSetup } from '@/ui/pinpad';
 import { FONTS, useTheme } from '@/ui/theme';
 
 export default function RootLayout() {
@@ -109,7 +109,7 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
       </Stack>
       </View>
       {/* The code lies over the app: the screens underneath keep their place and load while it is asked. */}
-      {locked ? <LockScreen /> : pinPrompt ? <PinSetup /> : null}
+      {locked ? <LockScreen /> : pinPrompt === 'confirm-change' || pinPrompt === 'confirm-off' ? <PinConfirm /> : pinPrompt ? <PinSetup /> : null}
     </ToastProvider>
   );
 }

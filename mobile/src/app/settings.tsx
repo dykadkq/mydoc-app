@@ -37,6 +37,20 @@ export default function Settings() {
     }
   };
 
+  /**
+   * Changing or switching off the code needs the current one first, or Face ID / a fingerprint when it is turned on.
+   * The code itself is asked on PinConfirm, over the app.
+   */
+  const confirmThen = async (what: 'change' | 'off') => {
+    if (prefs.biometrics && bio && (await checkBiometrics())) {
+      if (what === 'change') return setPinPrompt('change');
+      await setPin(null);
+      setPrefs({ biometrics: false });
+      return toast(tr('Код выключен'));
+    }
+    setPinPrompt(what === 'change' ? 'confirm-change' : 'confirm-off');
+  };
+
   const toggleBio = async (on: boolean) => {
     if (!on) return setPrefs({ biometrics: false });
     // The phone checks the face or finger once now, so a wrong setup shows up here and not at the lock screen.
@@ -109,7 +123,7 @@ export default function Settings() {
               icon="keypad-outline"
               title={hasPin ? tr('Сменить код для входа') : tr('Придумать код для входа')}
               subtitle={hasPin ? tr('Код включён: приложение открывается по нему') : tr('Четыре цифры вместо кода из WhatsApp')}
-              onPress={() => setPinPrompt(hasPin ? 'change' : 'setup')}
+              onPress={() => void (hasPin ? confirmThen('change') : setPinPrompt('setup'))}
               tint={[t.c.primaryTint, t.c.primaryInk]}
             />
             {hasPin && bio ? (
@@ -143,9 +157,7 @@ export default function Settings() {
                   danger
                   onPress={async () => {
                     if (!(await ask(tr('Выключить код для входа?'), tr('Приложение будет открываться без кода, пока вы не выйдете.'), tr('Выключить'), true))) return;
-                    await setPin(null);
-                    setPrefs({ biometrics: false });
-                    toast(tr('Код выключен'));
+                    await confirmThen('off');
                   }}
                 />
               </>

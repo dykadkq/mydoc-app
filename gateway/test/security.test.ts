@@ -1,7 +1,7 @@
 /** Sign-in limits shared by every isolate, and the audit log of work with patient data. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, TODAY } from './helpers.ts';
+import { NOW, setup, TODAY } from './helpers.ts';
 import { MemoryStore } from '../src/store.ts';
 import { MemoryLimits } from '../src/limits.ts';
 import type { Limit } from '../src/limits.ts';
@@ -79,4 +79,29 @@ test('demo mode sends WhatsApp only to allowed numbers; others see the code on s
   const other = await ask('77000000002');
   assert.equal(sent.length, 1, 'made-up demo numbers never get messages');
   assert.match(other.demoCode, /^\d{6}$/);
+});
+
+test('an oversized request body is refused before it is parsed', async () => {
+  const { call } = setup();
+  const big = await call('POST', '/auth/code', { body: { login: '77000000001', pad: 'x'.repeat(130 * 1024) } });
+  assert.equal(big.status, 413);
+  assert.equal(big.body.error.code, 'too_large');
+});
+
+test('legacy doctor codes and patient passwords share the hourly cap with sign-in codes', async () => {
+  let t = NOW;
+  const { call } = setup({}, () => t);
+  const statuses: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    statuses.push((await call('POST', '/auth/doctor/code', { body: { phone: '77000000004' } })).status);
+    t += 61_000;
+  }
+  assert.ok(statuses.slice(0, 5).every((s) => s === 200), JSON.stringify(statuses));
+  assert.equal(statuses[5], 429, 'the sixth code within an hour is refused');
+  const pw: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    pw.push((await call('POST', '/auth/patient/password', { body: { phone: '77000000003' } })).status);
+    t += 61_000;
+  }
+  assert.equal(pw[5], 429, JSON.stringify(pw));
 });

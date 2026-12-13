@@ -182,6 +182,8 @@ const REGISTER_TICKET_SEC = 15 * 60;
 const CODES_PER_HOUR = 5;
 /** IIN lookups per patient per hour: enough for a family, too few to go through IINs. */
 const FAMILY_LOOKUPS_PER_HOUR = 10;
+/** WhatsApp consent codes to one relative's number, whoever asks. */
+const FAMILY_CODES_PER_HOUR = 3;
 /** A relative has this long to pass on the consent code. */
 const FAMILY_CODE_MS = 30 * 60_000;
 const DICTATION_PER_HOUR = 40;
@@ -592,6 +594,7 @@ export class Gateway {
   async requestPatientPassword(rawPhone: unknown) {
     const phone = this.phoneOrFail(rawPhone);
     await this.throttleSend(`pw:${phone}`);
+    await this.hourlyCodes(phone);
     const cards = await this.findPatientCards(phone);
     const answer: { sent: boolean; channel: string; demoPassword?: string } = { sent: true, channel: this.deps.sender.channel };
     if (!cards.size) return answer;
@@ -633,6 +636,7 @@ export class Gateway {
   async requestDoctorCode(rawPhone: unknown) {
     const phone = this.phoneOrFail(rawPhone);
     await this.throttleSend(`otp:${phone}`);
+    await this.hourlyCodes(phone);
     const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
     const acc = await this.staffAccount(phone, 'doctor');
     if (!acc) return answer;
@@ -743,7 +747,8 @@ export class Gateway {
     for (const a of candidates) {
       if (!(await verifyPassword(pw, a.password_hash))) continue;
       await this.clearFails(key);
-      return a.role === 'patient' ? this.patientSession(a.phone, 'password', as ? undefined : await this.staffRoleOf(a.phone)) : this.staffSession(a, 'password');
+      // A patient password proves only the patient account: the way back to a staff role needs a code or a staff session.
+      return a.role === 'patient' ? this.patientSession(a.phone, 'password', undefined) : this.staffSession(a, 'password');
     }
     await this.registerFail(key);
     throw new HttpError(401, 'Неверный логин или пароль.', 'bad_credentials');
@@ -1392,7 +1397,8 @@ export class Gateway {
       if (view.state === 'done' || (!preview && this.now > (j.timeto + view.delay * 60) * 1000)) {
         throw new HttpError(409, 'Время регистрации прошло.', 'queue_closed');
       }
-      if (view.state === 'here') return view;
+      // Already here or already invited in: a second scan changes nothing. Someone marked as not come may still arrive.
+      if (view.state === 'here' || view.state === 'called') return view;
       const key = await this.limitKey('arrival:' + s.phone);
       const attempt = await this.deps.limits.get(key);
       if (attempt && attempt.until > this.now && attempt.count >= 5) {
@@ -1440,14 +1446,20 @@ export class Gateway {
       return { ok: true };
     }
     const id = input.appointmentId;
-    if (input.action !== 'finish' || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
+    // finish: out of the queue; call: «Пригласить в кабинет»; skip: did not come when called. None touches MyDoc.
+    const next = ({ finish: 'done', call: 'called', skip: 'skipped' } as const)[String(input.action) as 'finish' | 'call' | 'skip'];
+    if (!next || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
       throw new HttpError(422, 'Проверьте данные приёма.', 'validation');
     }
     return this.deps.bookingLocks.run([`visit:${clinicId}:${id}`], async () => {
       const { visits } = await load(true);
       const visit = visits.find(v => v.j.id === id);
       if (!visit) throw new HttpError(404, 'Запись не найдена.', 'not_found');
-      if (visit.state !== 'done') await store.save(queueRow(k, 'done', visit.j));
+      if (visit.state === 'done') {
+        if (next === 'done') return { ok: true };
+        throw new HttpError(409, 'Приём уже завершён.', 'queue_closed');
+      }
+      if (visit.state !== next) await store.save(queueRow(k, next, visit.j));
       return { ok: true };
     });
   }
@@ -2107,6 +2119,14 @@ export class Gateway {
   }
 
   private async sendFamilyCode(s: Session, row: FamilyRow) {
+    // The code goes to someone else's phone: at most one a minute and FAMILY_CODES_PER_HOUR an hour to that number,
+    // whoever asks, so the family mode cannot be used to flood a stranger's WhatsApp.
+    await this.throttleSend(`family-to:${row.member_phone}`);
+    const k = await this.limitKey(`family-to-hour:${row.member_phone}`);
+    const f = await this.deps.limits.get(k);
+    const w = f && f.until > this.now ? f : { count: 0, until: this.now + 3_600_000 };
+    if (w.count >= FAMILY_CODES_PER_HOUR) throw new HttpError(429, `На этот номер уже отправили несколько кодов. Попробуйте через ${Math.ceil((w.until - this.now) / 60000)} мин.`, 'locked');
+    await this.deps.limits.put(k, { count: w.count + 1, until: w.until });
     const code = randomDigits(6);
     const updated = await this.deps.family.update(s.phone, row.id!, {
       code_hash: await sha256Hex(`family:${row.id}:${code}:${this.deps.secret}`),
@@ -2148,6 +2168,8 @@ export class Gateway {
     this.patientOnly(s);
     const relation = RELATIONS.includes(b.relation as Relation) ? (b.relation as Relation) : null;
     if (!relation) throw new HttpError(422, 'Укажите, кем вам приходится этот человек.', 'validation');
+    // Counted here too: otherwise adding and removing in a loop would look IINs up past the hourly limit.
+    await this.familyLimit(s);
     const { iin, cards } = await this.cardsByIin(s, b.iin);
     const existing = (await this.deps.family.byOwner(s.phone)).find((r) => r.member_iin === iin);
     if (existing) throw new HttpError(409, 'Этот человек уже в вашей семье.', 'exists');
@@ -2170,7 +2192,15 @@ export class Gateway {
       }
     }
     let demoCode: string | undefined;
-    if (status === 'code') ({ row, demoCode } = await this.sendFamilyCode(s, row));
+    if (status === 'code') {
+      try {
+        ({ row, demoCode } = await this.sendFamilyCode(s, row));
+      } catch (e) {
+        // No code went out: the relative is not left half-added.
+        await this.deps.family.remove(s.phone, row.id!).catch(() => {});
+        throw e;
+      }
+    }
     await this.audit(s, 'family_added', cards[0].c.id, cards[0].p.id, { relation, consent: status });
     return { member: this.familyDto(row), ...(demoCode ? { demoCode } : {}) };
   }

@@ -7,7 +7,8 @@ import type { Appointment } from '@/api/types';
 import { useApp } from '@/state/app';
 import { daysBetween } from './format';
 
-export type QueueState = 'waiting' | 'here' | 'done';
+/** `called`: invited into the room; `skipped`: did not come when called. Both are the queue's own marks, not MyDoc's. */
+export type QueueState = 'waiting' | 'here' | 'called' | 'skipped' | 'done';
 export type PatientLine = {
   state: QueueState; room: string; delay: number; ahead: number; totalBefore: number;
   expected: string; minutes: number; nextDay: boolean; preview: boolean;

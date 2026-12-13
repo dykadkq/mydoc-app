@@ -28,15 +28,19 @@ export function QueueNotice({ a }: { a: Appointment }) {
   const ink = data.delay ? t.c.amberInk : t.c.primaryInk;
   return (
     <Row gap={6} style={{ marginTop: 10 }}>
-      <Icon name={data.delay ? 'time-outline' : 'people-outline'} size={17} color={ink} />
-      <Txt v="label" color={ink} style={{ flex: 1 }}>
-        {data.delay ? tr('Задержка {0} мин · ориентир {1}', data.delay, data.expected) :
-          data.state === 'here' ? tr('Вы на месте · впереди {0}', data.ahead) : tr('Очередь и QR-регистрация')}
+      <Icon name={data.state === 'called' ? 'enter-outline' : data.delay ? 'time-outline' : 'people-outline'} size={17} color={data.state === 'called' ? t.c.emeraldInk : ink} />
+      <Txt v="label" color={data.state === 'called' ? t.c.emeraldInk : ink} style={{ flex: 1 }}>
+        {data.state === 'called' ? calledText(data.room) :
+          data.delay ? tr('Задержка {0} мин · ориентир {1}', data.delay, data.expected) :
+          data.state === 'here' ? (data.ahead ? tr('Вы на месте · впереди {0}', data.ahead) : nextText(data.room)) : tr('Очередь и QR-регистрация')}
       </Txt>
       <Icon name="chevron-forward" size={16} color={ink} />
     </Row>
   );
 }
+
+const calledText = (room: string) => (room ? tr('Вас приглашают в кабинет {0}', room) : tr('Вас приглашают в кабинет'));
+const nextText = (room: string) => (room ? tr('Вы следующий · каб. {0}', room) : tr('Вы следующий'));
 
 export function PatientQueue({ a, onChanged }: { a: Appointment; onChanged: () => void }) {
   const demo = !!a.queuePreview;
@@ -89,7 +93,21 @@ function LiveVisit({ a, onChanged }: { a: Appointment; onChanged: () => void }) 
         {q.room ? <Badge label={tr('Каб. {0}', q.room)} /> : null}
       </Row>
       {q.preview ? <Txt v="small">{tr('Демо на дату записи')}</Txt> : null}
-      <Txt v="heading" style={{ marginTop: 8 }}>{tr('Впереди: {0}', q.ahead)}</Txt>
+      {/* The doctor pressed «Пригласить»: the one thing that matters now, in large letters. */}
+      {q.state === 'called' ? (
+        <View style={{ marginTop: 10, backgroundColor: t.c.emeraldTint, borderRadius: 16, padding: 14, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+          <Icon name="enter-outline" size={26} color={t.c.emeraldInk} />
+          <Txt v="heading" color={t.c.emeraldInk} style={{ flex: 1 }}>{calledText(q.room)}</Txt>
+        </View>
+      ) : null}
+      {q.state === 'skipped' ? (
+        <Txt v="label" color={t.c.amberInk} style={{ marginTop: 8 }}>
+          {tr('Врач отметил, что вы не подошли. Если вы уже в клинике, отметьтесь по QR: вас вернут в очередь.')}
+        </Txt>
+      ) : null}
+      {q.state !== 'called' ? (
+        <Txt v="heading" style={{ marginTop: 8 }}>{q.ahead === 0 ? nextText(q.room) : tr('Впереди: {0}', q.ahead)}</Txt>
+      ) : null}
       <View style={{ marginVertical: 10 }}>
         <ProgressBar animate value={1 - q.ahead / (q.totalBefore + 1)} trackColor={t.c.surface} />
       </View>
@@ -100,7 +118,8 @@ function LiveVisit({ a, onChanged }: { a: Appointment; onChanged: () => void }) 
         {a.canChange ? ' ' + tr('Можно перенести запись ниже.') : ''}
       </Txt>}
       <View style={{ marginTop: 12, gap: 8 }}>
-        {q.state === 'here' ? <Badge label={tr('Вы на месте')} tone="emerald" icon="checkmark-circle" /> : (
+        {/* Invited: the banner above says it all; «Вы на месте» would claim a check-in that may not have happened. */}
+        {q.state === 'called' ? null : q.state === 'here' ? <Badge label={tr('Вы на месте')} tone="emerald" icon="checkmark-circle" /> : (
           <>
             {scan && permission?.granted && (
               <View style={{ borderRadius: 18, overflow: 'hidden' }}>

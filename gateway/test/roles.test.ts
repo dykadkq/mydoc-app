@@ -58,3 +58,18 @@ test('a plain patient cannot switch to a staff role', async () => {
   assert.equal((await call('GET', '/me', { token: alia })).body.canSwitchToStaff, null);
   assert.equal((await call('POST', '/auth/switch-to-staff', { token: alia })).status, 403);
 });
+
+test('a patient password on a staff phone opens only the patient side, with no way back to staff', async () => {
+  const { call } = setup();
+  // Akhmetova is a doctor and, with the same phone, a patient of "bereke": she gets a separate patient password.
+  const issued = await call('POST', '/auth/patient/password', { body: { phone: AKHMETOVA } });
+  assert.equal(issued.status, 200, JSON.stringify(issued.body));
+  assert.ok(issued.body.demoPassword, 'demo mode shows the new password');
+  for (const as of [undefined, 'patient']) {
+    const r = await call('POST', '/auth/login', { body: { login: AKHMETOVA, password: issued.body.demoPassword, ...(as ? { as } : {}) } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.role, 'patient');
+    assert.equal((await call('GET', '/me', { token: r.body.token })).body.canSwitchToStaff, null);
+    assert.equal((await call('POST', '/auth/switch-to-staff', { token: r.body.token })).status, 403);
+  }
+});

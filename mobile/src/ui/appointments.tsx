@@ -7,6 +7,7 @@ import { errorText } from '@/api/client';
 import type { Appointment } from '@/api/types';
 import { tr } from '@/i18n';
 import { addVisitToCalendar } from '@/lib/calendar';
+import { visitPrep } from '@/lib/prep';
 import { addDays, dayMonth, longDate, money, relativeDay, shortFio, untilText } from '@/lib/format';
 import { useApp } from '@/state/app';
 import { ask, Avatar, Badge, Button, Card, Divider, Icon, ListRow, Row, Sheet, statusTone, Txt, useToast } from '@/ui/kit';
@@ -155,6 +156,7 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
           <Badge label={tr(shown.statusLabel)} tone={statusTone(shown.status)} />
         </Row>
       </View>
+      {!shown.isPast && shown.status !== 'cancelled' ? <PrepList services={shown.services.map((s) => s.name)} /> : null}
       {a && <PatientQueue a={a} onChanged={onChanged} />}
       {a?.outage && a.canChange && !a.isPast ? (
         <TransferOptions key={a.clinicId + ':' + a.id} visit={a} busy={busy} setBusy={setBusy}
@@ -228,5 +230,37 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
         />
       )}
     </Sheet>
+  );
+}
+
+/** «Как подготовиться»: a few lines picked by the service names; nothing at all when no preparation is needed. */
+function PrepList({ services }: { services: string[] }) {
+  const t = useTheme();
+  const tips = visitPrep(services);
+  if (!tips.length) return null;
+  return (
+    <Card tone="amber" padding={14} style={{ marginTop: 12 }}>
+      <Row gap={8}>
+        <Icon name="clipboard-outline" size={18} color={t.c.amberInk} />
+        <Txt v="bodyStrong" color={t.c.amberInk}>
+          {tr('Как подготовиться')}
+        </Txt>
+      </Row>
+      <View style={{ marginTop: 8, gap: 6 }}>
+        {tips.map((tip) => (
+          <Row key={tip} gap={8} align="flex-start">
+            <Txt v="body" color={t.c.amberInk}>
+              •
+            </Txt>
+            <Txt v="body" color={t.c.amberInk} style={{ flex: 1 }}>
+              {tip}
+            </Txt>
+          </Row>
+        ))}
+      </View>
+      <Txt v="small" color={t.c.amberInk} style={{ marginTop: 8 }}>
+        {tr('Общие правила. Если клиника дала свои, следуйте им.')}
+      </Txt>
+    </Card>
   );
 }

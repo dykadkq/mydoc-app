@@ -89,3 +89,35 @@ test('a delay keeps the appointment visible until the revised end and clearing i
   await act({ action: 'settings', delay: 0, room: '' });
   assert.equal(await upcoming(), undefined);
 });
+
+test('«Пригласить в кабинет» and «Не подошёл» live in the queue only, and change what others see', async () => {
+  const { call, path, doctor, first, mine, act, status, arrive } = await demo();
+  await act({ action: 'settings', delay: 0, room: '204' });
+  // The doctor invites the patient: her card says so, with the room.
+  assert.equal((await act({ action: 'call', appointmentId: mine.id })).status, 200);
+  const called = (await status()).body;
+  assert.equal(called.state, 'called');
+  assert.equal(called.room, '204');
+  // Scanning after the invitation does not undo it.
+  const { code } = (await act({ action: 'qr' })).body;
+  assert.equal((await arrive(code)).body.state, 'called');
+  // The one before her did not come: no longer counted ahead of her.
+  assert.equal((await act({ action: 'skip', appointmentId: first.id })).status, 200);
+  assert.equal((await status()).body.ahead, 0);
+  const line = (await call('GET', path, { token: doctor })).body.visits;
+  assert.equal(line.find((v: any) => v.id === first.id).state, 'skipped');
+  // The visit in MyDoc is untouched: still an ordinary booking in the doctor's schedule.
+  const day = (await call('GET', '/doctor/clinics/samal/schedule?date=' + TODAY, { token: doctor })).body;
+  assert.equal(day.appointments.find((x: any) => x.id === first.id).status, first.status);
+  assert.equal((await act({ action: 'finish', appointmentId: mine.id })).status, 200);
+  assert.equal((await act({ action: 'call', appointmentId: mine.id })).status, 409, 'a finished visit is not invited again');
+  assert.equal((await act({ action: 'nonsense', appointmentId: mine.id })).status, 422);
+});
+
+test('a patient marked as not come can still check in with the branch code', async () => {
+  const { mine, act, status, arrive } = await demo();
+  assert.equal((await act({ action: 'skip', appointmentId: mine.id })).status, 200);
+  assert.equal((await status()).body.state, 'skipped');
+  const { code } = (await act({ action: 'qr' })).body;
+  assert.equal((await arrive(code)).body.state, 'here');
+});

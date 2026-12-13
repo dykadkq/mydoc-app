@@ -36,8 +36,15 @@ export function errorResponse(err: unknown): Response {
 
 export type Body = Record<string, unknown>;
 
+/** No request of the app comes near this: a protocol or a chat message is a few kilobytes. */
+export const MAX_BODY_BYTES = 128 * 1024;
+
 export async function readJson(req: Request): Promise<Body> {
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > MAX_BODY_BYTES) throw new HttpError(413, 'Слишком большой запрос.', 'too_large');
   const text = await req.text();
+  // The header may be missing or wrong: the length that counts is the one read.
+  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw new HttpError(413, 'Слишком большой запрос.', 'too_large');
   if (!text) return {};
   try {
     const v = JSON.parse(text);

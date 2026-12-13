@@ -1,7 +1,7 @@
 /** Family mode: relatives added by IIN open only with their consent or the clinic's confirmation. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CaptureSender, setup } from './helpers.ts';
+import { CaptureSender, NOW, setup } from './helpers.ts';
 
 const ALIYA = '77000000001';
 const TIMUR = '77000000003';
@@ -81,4 +81,42 @@ test('IIN lookups are limited and need a patient', async () => {
   assert.equal((await call('POST', '/patient/family/lookup', { token: aliya, body: { iin: MOTHER_IIN } })).status, 429);
   const doctor = await login('doctor', '77000000004');
   assert.equal((await call('POST', '/patient/family/lookup', { token: doctor, body: { iin: MOTHER_IIN } })).status, 403);
+});
+
+test('adding and removing a relative in a loop still counts against the hourly IIN limit', async () => {
+  const { call, login } = setup();
+  const aliya = await login('patient', ALIYA);
+  let limited = 0;
+  for (let i = 0; i < 12; i++) {
+    const added = await call('POST', '/patient/family', { token: aliya, body: { iin: AISULU_IIN, relation: 'child' } });
+    if (added.status === 429) {
+      limited = i;
+      break;
+    }
+    assert.equal(added.status, 200, JSON.stringify(added.body));
+    assert.equal((await call('DELETE', `/patient/family/${added.body.member.id}`, { token: aliya })).status, 200);
+  }
+  assert.equal(limited, 10, 'the 11th add in an hour is refused');
+});
+
+test('consent codes to one relative\'s phone are rate-limited, whoever asks', async () => {
+  const sender = new CaptureSender();
+  let t = NOW;
+  const clock = { advance: (ms: number) => (t += ms) };
+  // Sessions are signed against the same clock, so they stay valid while it moves a few minutes.
+  const { call, login } = setup({}, () => t, { sender });
+  const aliya = await login('patient', ALIYA);
+  const added = await call('POST', '/patient/family', { token: aliya, body: { iin: MOTHER_IIN, relation: 'parent' } });
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  const id = added.body.member.id;
+  // A resend right away is refused: one code a minute to that number.
+  assert.equal((await call('POST', `/patient/family/${id}/resend`, { token: aliya })).status, 429);
+  let refused = false;
+  for (let i = 0; i < 4; i++) {
+    clock.advance(61_000);
+    const r = await call('POST', `/patient/family/${id}/resend`, { token: aliya });
+    if (r.status === 429) refused = true;
+  }
+  assert.ok(refused, 'the hourly cap on codes to her phone kicks in');
+  assert.ok(sender.sent.filter((m) => m.phone === '77000000011').length <= 3);
 });

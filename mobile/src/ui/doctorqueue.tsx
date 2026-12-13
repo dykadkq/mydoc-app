@@ -9,7 +9,7 @@ import { tr } from '@/i18n';
 import { relativeDay, shortFio } from '@/lib/format';
 import { inQueue, useQueue, type DoctorLine } from '@/lib/queue';
 import { useApp } from '@/state/app';
-import { ask, Badge, Button, Card, Chip, Field, Icon, Row, Sheet, Txt, useToast } from './kit';
+import { ask, Badge, Button, Card, Chip, Field, Icon, IconButton, Row, Sheet, Txt, useToast } from './kit';
 import { useTheme } from './theme';
 
 export function DoctorQueue({ visits, clinics }: { visits: Appointment[]; clinics: DoctorClinic[] }) {
@@ -66,7 +66,7 @@ function BranchQueue({ path, visits }: { path: string; visits: Appointment[] }) 
     <Txt v="caption">{tr('Обновляем очередь…')}</Txt>;
   const waiting = data.visits.filter(v => v.state !== 'done');
   const present = waiting.filter(v => v.state === 'here');
-  const visible = expanded ? waiting : waiting.filter((v, i) => i < 2 || v.state === 'here');
+  const visible = expanded ? waiting : waiting.filter((v, i) => i < 2 || v.state === 'here' || v.state === 'called');
   return (
     <View style={{ gap: 10 }}>
       <Row gap={8}>
@@ -87,15 +87,29 @@ function BranchQueue({ path, visits }: { path: string; visits: Appointment[] }) 
         return (
           <Row key={v.id} gap={8} style={{ borderTopColor: t.c.line, borderTopWidth: 1, paddingTop: 8 }}>
             <Txt v="label" color={t.c.primaryInk}>{a.timeFrom}</Txt>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, opacity: v.state === 'skipped' ? 0.6 : 1 }}>
               <Txt v="label" lines={1}>{shortFio(a.patient?.fio ?? tr('Пациент'))}</Txt>
               {v.state === 'here' && <Txt v="small" color={t.c.emeraldInk}>{tr('На месте')}</Txt>}
+              {v.state === 'called' && <Txt v="small" color={t.c.primaryInk}>{tr('Приглашён в кабинет')}</Txt>}
+              {v.state === 'skipped' && <Txt v="small" color={t.c.amberInk}>{tr('Не подошёл')}</Txt>}
             </View>
-            <Button title={tr('Завершить')} size="sm" variant="ghost" disabled={busy} onPress={async () => {
-              if (await ask(tr('Завершить приём?'), tr('Запись на {0} уйдёт из очереди. Протокол оформляется отдельно.', a.timeFrom), tr('Завершить'))) {
-                void save({ action: 'finish', appointmentId: a.id });
-              }
-            }} />
+            {/* Invite first; once invited, the next step is to finish. «Не подошёл» stays in the queue only. */}
+            {v.state === 'called' ? (
+              <Button title={tr('Завершить')} size="sm" variant="ghost" disabled={busy} onPress={async () => {
+                if (await ask(tr('Завершить приём?'), tr('Запись на {0} уйдёт из очереди. Протокол оформляется отдельно.', a.timeFrom), tr('Завершить'))) {
+                  void save({ action: 'finish', appointmentId: a.id });
+                }
+              }} />
+            ) : (
+              <Button title={tr('Пригласить')} size="sm" variant="tint" disabled={busy} onPress={() => void save({ action: 'call', appointmentId: a.id })} />
+            )}
+            {v.state !== 'here' && v.state !== 'skipped' ? (
+              <IconButton icon="person-remove-outline" size={34} label={tr('Не подошёл')} onPress={async () => {
+                if (await ask(tr('Пациент не подошёл?'), tr('Отметка только в живой очереди: запись в МИС не меняется. Если пациент придёт и отметится по QR, он вернётся в очередь.'), tr('Не подошёл'))) {
+                  void save({ action: 'skip', appointmentId: a.id });
+                }
+              }} />
+            ) : null}
           </Row>
         );
       })}

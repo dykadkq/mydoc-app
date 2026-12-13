@@ -3,7 +3,7 @@ import { View } from 'react-native';
 
 import type { PatientCard } from '@/api/types';
 import { tr } from '@/i18n';
-import { fullDate, prettyPhone, relativeDay, years } from '@/lib/format';
+import { fullDate, prettyPhone, relativeDay, shortFio, years } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
 import { Async, Avatar, Badge, Button, Card, Divider, Row, Screen, Section, statusTone, Txt } from '@/ui/kit';
@@ -62,7 +62,8 @@ export default function PatientCardScreen() {
               />
             </Card>
 
-            <Section title={tr('Обращения')} />
+            {/* All of the patient's visits in this clinic, with other doctors too: so each line says who and where. */}
+            <Section title={tr('История записей')} />
             {c.appointments.length ? (
               <Card padding={6}>
                 {c.appointments.slice(0, 12).map((a, i) => (
@@ -75,13 +76,16 @@ export default function PatientCardScreen() {
                       <Txt v="body" lines={2}>
                         {a.services.map((s) => s.name).join(', ')}
                       </Txt>
+                      <Txt v="small" lines={2}>
+                        {[a.doctorName ? shortFio(a.doctorName) : null, a.branchName].filter(Boolean).join(' · ')}
+                      </Txt>
                       <Badge label={tr(a.statusLabel)} tone={statusTone(a.status)} />
                     </View>
                   </View>
                 ))}
               </Card>
             ) : (
-              <Txt v="caption">{tr('Обращений пока нет')}</Txt>
+              <Txt v="caption">{tr('Записей пока нет')}</Txt>
             )}
 
             <Section title={tr('Протоколы')} />

@@ -5,12 +5,12 @@ import { ScrollView, View } from 'react-native';
 import type { Appointment, DoctorClinic, Schedule } from '@/api/types';
 import { tr } from '@/i18n';
 import { addDays, chipDay, firstName, greeting, longDate, plural, todayYmd, years } from '@/lib/format';
-import { mergeSchedules, visitKey } from '@/lib/schedule';
+import { mergeSchedules, overlapText, visitKey, type Overlap } from '@/lib/schedule';
 import { useLoad } from '@/lib/useLoad';
 import { DoctorQueue } from '@/ui/doctorqueue';
 import { DoctorToday } from '@/ui/doctortoday';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Badge, Button, Card, Chip, DemoBadge, Empty, IconButton, Row, Screen, Skeleton, statusTone, Txt } from '@/ui/kit';
+import { Async, Avatar, Badge, Button, Card, Chip, DemoBadge, Empty, Icon, IconButton, Row, Screen, Skeleton, statusTone, Txt } from '@/ui/kit';
 import { FadeIn } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
 
@@ -137,7 +137,7 @@ export default function DoctorSchedule() {
                   <VisitItem
                     a={a}
                     clinicColor={combined ? colorOf(a.clinicId) : undefined}
-                    conflict={s.conflicts.has(visitKey(a))}
+                    overlaps={s.conflicts.get(visitKey(a)) ?? []}
                     onPress={() =>
                       a.patient &&
                       router.push({ pathname: '/patient-card', params: { clinicId: a.clinicId, patientId: String(a.patient.id), appointmentId: a.status === 'cancelled' ? '' : String(a.id) } })
@@ -159,7 +159,7 @@ export default function DoctorSchedule() {
   );
 }
 
-function VisitItem({ a, clinicColor, conflict, onPress }: { a: Appointment; clinicColor?: string; conflict: boolean; onPress: () => void }) {
+function VisitItem({ a, clinicColor, overlaps, onPress }: { a: Appointment; clinicColor?: string; overlaps: Overlap[]; onPress: () => void }) {
   const t = useTheme();
   const cancelled = a.status === 'cancelled';
   return (
@@ -190,7 +190,15 @@ function VisitItem({ a, clinicColor, conflict, onPress }: { a: Appointment; clin
               {a.branchName}
             </Txt>
           </Row>
-          {conflict ? <Row><Badge label={tr('Наложение приёмов')} tone="amber" icon="alert-circle-outline" /></Row> : null}
+          {overlaps.length ? (
+            // With what and when: the doctor sees at once which clinic to call to move one of the two.
+            <Row gap={6} align="flex-start" style={{ marginTop: 4, backgroundColor: t.c.amberTint, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 5 }}>
+              <Icon name="alert-circle-outline" size={15} color={t.c.amberInk} />
+              <Txt v="small" color={t.c.amberInk} style={{ flex: 1 }}>
+                {tr('Наложение: {0}', overlaps.map(overlapText).join('; '))}
+              </Txt>
+            </Row>
+          ) : null}
         </View>
       </Row>
     </Card>

@@ -270,11 +270,14 @@ create table if not exists public.visit_queue (
   scope text not null,
   slot text not null,
   day date not null,
-  state text not null check (state in ('settings', 'here', 'done')),
+  state text not null check (state in ('settings', 'here', 'called', 'skipped', 'done')),
   delay integer not null default 0 check (delay between 0 and 120),
   room text not null default '' check (char_length(room) <= 12),
   primary key (scope, slot)
 );
+-- 1.5: «Пригласить в кабинет» (called) and «Не подошёл» (skipped). For a table created before, swap the check.
+alter table public.visit_queue drop constraint if exists visit_queue_state_check;
+alter table public.visit_queue add constraint visit_queue_state_check check (state in ('settings', 'here', 'called', 'skipped', 'done'));
 alter table public.visit_queue enable row level security;
 revoke all on table public.visit_queue from anon, authenticated, public;
 grant select, insert, update, delete on table public.visit_queue to service_role;

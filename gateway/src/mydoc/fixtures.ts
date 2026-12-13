@@ -213,13 +213,19 @@ const BEREKE: ClinicSeed = {
     patient(556, 1, 'Ахметова Динара Сериковна', '1988-03-12', 0, '+7 700 000 00 02', '880312400035'),
     // Aliya's daughter: the card carries her mother's number, as children's cards usually do.
     patient(557, 1, 'Серикова Айсулу Ерлановна', '2020-05-14', 0, '+7 700 000 00 01', '200514600013'),
+    patient(558, 1, 'Жаксыбекова Мадина Ерлановна', '1979-08-21', 0, '+7 700 000 00 21', '790821410008'),
   ],
   journal: [
     { patient_id: 555, master_id: 22, branch_id: 1, service_ids: [601], workday: -10, time: '12:00', status: 2 },
     { patient_id: 555, master_id: 22, branch_id: 1, service_ids: [602], workday: 3, time: '16:30', status: 4 },
     { patient_id: 556, master_id: 22, branch_id: 1, service_ids: [601], workday: 1, time: '18:00', status: 1 },
-    { patient_id: 555, master_id: 23, branch_id: 1, service_ids: [701], workday: 0, time: '11:00', status: 1 },
+    // Aliya saw this doctor here before; she is not booked in both clinics at once.
+    { patient_id: 555, master_id: 23, branch_id: 1, service_ids: [701], workday: -2, time: '11:00', status: 2 },
     { patient_id: 557, master_id: 21, branch_id: 1, service_ids: [501], workday: -6, time: '09:30', status: 2 },
+    // Last in the list: seeing entries point at visits by their index.
+    // A real overlap to show on the doctor's day: when both clinics share it, Akhmetova sees Aliya in Samal at 11:00
+    // and Madina here at 11:10, each card saying with what. The rehearsal works on later days and is not touched.
+    { patient_id: 558, master_id: 23, branch_id: 1, service_ids: [701], workday: 0, time: '11:10', status: 1 },
   ],
   seeing: [
     {

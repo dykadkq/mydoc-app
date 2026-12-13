@@ -36,8 +36,16 @@ const PREFS_KEY = 'mydoc.prefs';
 const PIN_KEY = 'mydoc.pin';
 /** Wrong codes in a row before the app signs out; the way back is a WhatsApp code or the password. */
 export const PIN_TRIES = 5;
+/**
+ * Wrong codes so far, kept next to the code itself: closing and reopening the app must not give five fresh tries,
+ * or a four-digit code could be guessed by restarting it.
+ */
+const PIN_WRONG_KEY = 'mydoc.pin.wrong';
+const readWrong = async () => Number((await SecureStore.getItemAsync(PIN_WRONG_KEY).catch(() => null)) ?? 0) || 0;
+const writeWrong = (n: number) => (n ? SecureStore.setItemAsync(PIN_WRONG_KEY, String(n)) : SecureStore.deleteItemAsync(PIN_WRONG_KEY)).catch(() => {});
 
-export type PinPrompt = 'setup' | 'change' | null;
+/** `confirm-change` / `confirm-off`: Settings asks for the current code before changing or switching it off. */
+export type PinPrompt = 'setup' | 'change' | 'confirm-change' | 'confirm-off' | null;
 export type UnlockResult = { ok: boolean; left: number; signedOut: boolean };
 
 type AppState = {
@@ -57,6 +65,8 @@ type AppState = {
   hasPin: boolean;
   locked: boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
+  /** The current code checked without unlocking anything: for Settings. Wrong tries count with the lock screen's. */
+  checkPin: (pin: string) => Promise<UnlockResult>;
   /** Face ID or a fingerprint passed: opens the app without the code. */
   unlockByBiometrics: () => void;
   setPin: (pin: string | null) => Promise<void>;
@@ -100,7 +110,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [hasPin, setHasPin] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pinPrompt, setPinPrompt] = useState<PinPrompt>(null);
-  const wrong = useRef(0);
   const scheme = useColorScheme();
 
   // The language is read by tr() during render, so it is set before the children render.
@@ -109,11 +118,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const [s, p, pin] = await Promise.all([
+      const [s0, p, pin0, wrongSoFar] = await Promise.all([
         readJson<SessionDto>(SESSION_KEY),
         readJson<Partial<Prefs>>(PREFS_KEY),
         SecureStore.getItemAsync(PIN_KEY).catch(() => null),
+        readWrong(),
       ]);
+      let s = s0;
+      let pin = pin0;
+      // The app was closed right after the last wrong try: finish the sign-out it started.
+      if (pin && wrongSoFar >= PIN_TRIES) {
+        s = null;
+        pin = null;
+        await Promise.all([writeJson(SESSION_KEY, null), SecureStore.deleteItemAsync(PIN_KEY).catch(() => {}), writeWrong(0)]);
+      }
       if (p) setPrefsState({ ...DEFAULT_PREFS, ...p });
       setHasPin(!!pin);
       if (s && new Date(s.expiresAt).getTime() > Date.now()) {
@@ -149,38 +167,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLocked(false);
     setPinPrompt(null);
     setHasPin(false);
-    wrong.current = 0;
     // The code belonged to this account on this phone: the next person sets their own.
-    await Promise.all([writeJson(SESSION_KEY, null), SecureStore.deleteItemAsync(PIN_KEY).catch(() => {})]);
+    await Promise.all([writeJson(SESSION_KEY, null), SecureStore.deleteItemAsync(PIN_KEY).catch(() => {}), writeWrong(0)]);
   }, [api]);
 
-  const unlock = useCallback(
+  const checkPin = useCallback(
     async (pin: string): Promise<UnlockResult> => {
       const saved = await SecureStore.getItemAsync(PIN_KEY).catch(() => null);
       if (saved && pin === saved) {
-        wrong.current = 0;
-        setLocked(false);
+        await writeWrong(0);
         return { ok: true, left: PIN_TRIES, signedOut: false };
       }
-      wrong.current += 1;
-      if (wrong.current >= PIN_TRIES) {
+      // Counted on the phone before answering, so a restart in between does not lose the try.
+      const n = (await readWrong()) + 1;
+      await writeWrong(n);
+      if (n >= PIN_TRIES) {
         await signOut();
         return { ok: false, left: 0, signedOut: true };
       }
-      return { ok: false, left: PIN_TRIES - wrong.current, signedOut: false };
+      return { ok: false, left: PIN_TRIES - n, signedOut: false };
     },
     [signOut],
   );
 
+  const unlock = useCallback(
+    async (pin: string): Promise<UnlockResult> => {
+      const r = await checkPin(pin);
+      if (r.ok) setLocked(false);
+      return r;
+    },
+    [checkPin],
+  );
+
   const unlockByBiometrics = useCallback(() => {
-    wrong.current = 0;
+    void writeWrong(0);
     setLocked(false);
   }, []);
 
   const setPin = useCallback(async (pin: string | null) => {
     if (pin) await SecureStore.setItemAsync(PIN_KEY, pin);
     else await SecureStore.deleteItemAsync(PIN_KEY).catch(() => {});
-    wrong.current = 0;
+    await writeWrong(0);
     setHasPin(!!pin);
   }, []);
 
@@ -222,8 +249,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => setCalmMotion(prefs.calm), [prefs.calm]);
 
   const value = useMemo<AppState>(
-    () => ({ api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, unlockByBiometrics, setPin, pinPrompt, setPinPrompt }),
-    [api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, unlockByBiometrics, setPin, pinPrompt],
+    () => ({ api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, checkPin, unlockByBiometrics, setPin, pinPrompt, setPinPrompt }),
+    [api, ready, session, meta, prefs, setPrefs, signIn, signOut, loadMeta, tick, bump, hasPin, locked, unlock, checkPin, unlockByBiometrics, setPin, pinPrompt],
   );
 
   return (

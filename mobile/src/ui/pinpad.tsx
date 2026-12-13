@@ -257,3 +257,43 @@ export function PinSetup() {
     </Overlay>
   );
 }
+
+/**
+ * Settings → «Сменить код» or «Выключить код»: the current code first, so a phone left unlocked on a table cannot have
+ * its code changed or removed. Wrong tries count together with the lock screen's.
+ */
+export function PinConfirm() {
+  const { pinPrompt, setPinPrompt, checkPin, setPin, setPrefs } = useApp();
+  const toast = useToast();
+  const [error, setError] = useState<string | null>(null);
+  const off = pinPrompt === 'confirm-off';
+  return (
+    <Overlay>
+      <PinPad
+        title={tr('Введите текущий код')}
+        subtitle={off ? tr('Чтобы выключить код для входа') : tr('Чтобы сменить код для входа')}
+        error={error}
+        onDone={async (pin) => {
+          const r = await checkPin(pin);
+          if (r.signedOut) {
+            clearCache();
+            toast(tr('Код введён неверно {0} раз. Войдите снова по номеру телефона.', PIN_TRIES), { error: true });
+            return true;
+          }
+          if (!r.ok) {
+            setError(tr('Неверный код. Осталось попыток: {0}', r.left));
+            return false;
+          }
+          if (off) {
+            await setPin(null);
+            setPrefs({ biometrics: false });
+            toast(tr('Код выключен'));
+            setPinPrompt(null);
+          } else setPinPrompt('change');
+          return true;
+        }}
+        footer={<Button title={tr('Отмена')} variant="ghost" size="md" onPress={() => setPinPrompt(null)} />}
+      />
+    </Overlay>
+  );
+}

@@ -13,6 +13,22 @@ import { useTheme } from '@/ui/theme';
 
 export type MapPin = Point & { key: string; label: string };
 
+/**
+ * JSON that is safe inside an inline <script>: a «</script>» or «<!--» in a branch name or key must stay a string,
+ * and U+2028/U+2029 are line breaks to older JavaScript engines.
+ */
+export function scriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+/** Only the page itself loads in the frame; Leaflet and the tiles are sub-resources, not navigations. */
+const ownPage = (url: string) => url.startsWith('about:') || url.startsWith('data:');
+
 /** The package types its component as a generic class that newer TypeScript reads as taking no props. */
 type WebHandle = { injectJavaScript: (script: string) => void };
 const WebView = RNWebView as unknown as ComponentType<WebViewProps & { ref?: Ref<WebHandle> }>;
@@ -24,7 +40,7 @@ export function BranchMap({ pins, me, selected, onSelect, height = 220 }: { pins
   const [failed, setFailed] = useState(false);
 
   const html = useMemo(() => {
-    const data = JSON.stringify({ pins, me: me ?? null });
+    const data = scriptJson({ pins: pins.map((p) => ({ lat: p.lat, lon: p.lon, label: p.label })), me: me ?? null });
     return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
@@ -44,19 +60,21 @@ var map=L.map('m',{zoomControl:false,dragging:false,touchZoom:false,doubleClickZ
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
 var all=[];
 d.pins.forEach(function(p,i){
-  var icon=L.divIcon({className:'',html:'<div class="pin" id="p_'+p.key+'"><b>'+(i+1)+'</b></div>',iconSize:[30,30],iconAnchor:[15,30]});
-  L.marker([p.lat,p.lon],{icon:icon,title:p.label}).addTo(map).on('click',function(){window.ReactNativeWebView.postMessage(p.key)});
+  // Only the pin's number goes into the HTML; keys stay in the app and the page answers with the index.
+  var icon=L.divIcon({className:'',html:'<div class="pin" id="p_'+i+'"><b>'+(i+1)+'</b></div>',iconSize:[30,30],iconAnchor:[15,30]});
+  L.marker([p.lat,p.lon],{icon:icon,title:String(p.label)}).addTo(map).on('click',function(){window.ReactNativeWebView.postMessage(String(i))});
   all.push([p.lat,p.lon]);
 });
 if(d.me){L.marker([d.me.lat,d.me.lon],{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[16,16],iconAnchor:[8,8]})}).addTo(map);all.push([d.me.lat,d.me.lon]);}
 if(all.length===1)map.setView(all[0],15);else if(all.length)map.fitBounds(all,{padding:[40,40],maxZoom:15});
-window.pick=function(k){document.querySelectorAll('.pin').forEach(function(e){e.classList.toggle('sel',e.id==='p_'+k)});};
+window.pick=function(i){document.querySelectorAll('.pin').forEach(function(e){e.classList.toggle('sel',e.id==='p_'+i)});};
 </script></body></html>`;
   }, [pins, me, t.dark, t.c.primary, t.c.coral, t.c.surfaceAlt]);
 
   useEffect(() => {
-    if (loaded && selected) web.current?.injectJavaScript(`window.pick && window.pick(${JSON.stringify(selected)}); true;`);
-  }, [selected, loaded]);
+    const i = selected ? pins.findIndex((p) => p.key === selected) : -1;
+    if (loaded && i >= 0) web.current?.injectJavaScript(`window.pick && window.pick(${i}); true;`);
+  }, [selected, loaded, pins]);
 
   if (failed || !pins.length) return null;
   return (
@@ -68,7 +86,12 @@ window.pick=function(k){document.querySelectorAll('.pin').forEach(function(e){e.
         scrollEnabled={false}
         bounces={false}
         setSupportMultipleWindows={false}
-        onMessage={(e) => onSelect?.(e.nativeEvent.data)}
+        // Links in the map (the attribution) do not open inside the frame.
+        onShouldStartLoadWithRequest={(r) => ownPage(r.url)}
+        onMessage={(e) => {
+          const pin = pins[Number(e.nativeEvent.data)];
+          if (pin) onSelect?.(pin.key);
+        }}
         onLoadEnd={() => setLoaded(true)}
         onError={() => setFailed(true)}
         style={{ backgroundColor: 'transparent' }}

@@ -6,9 +6,14 @@ import { Postgrest, type SupabaseCreds } from './supabase.ts';
 import { addDays, isDate, todayLocal, tsToLocalDate, tsToLocalTime } from './time.ts';
 
 export type QueueKey = { clinic: string; branch: number; doctor: number; date: string };
+/**
+ * `called`: the doctor pressed «Пригласить», the patient's card says to come in. `skipped`: the patient did not come
+ * when the queue reached them. Both live only in this operational queue: the clinic's journal is never changed,
+ * because MyDoc API v1.1 has no method to set a visit's status.
+ */
 export type QueueRow = {
   scope: string; slot: string; day: string;
-  state: 'settings' | 'here' | 'done'; delay: number; room: string;
+  state: 'settings' | 'here' | 'called' | 'skipped' | 'done'; delay: number; room: string;
 };
 export interface QueueStore {
   read(scope: string): Promise<QueueRow[]>;
@@ -69,8 +74,9 @@ export function patientView(data: ReturnType<typeof line>, id: number, now: numb
   if (index < 0) throw new HttpError(409, 'Запись больше не в очереди.', 'queue_closed');
   const { j, state } = visits[index];
   const clock = Math.floor(now / 1000);
-  const ahead = visits.slice(0, index).filter(v => v.state !== 'done' &&
-    (v.state === 'here' || v.j.timeto + delay * 60 > clock));
+  // Someone invited is still in front; someone who did not come is not.
+  const ahead = visits.slice(0, index).filter(v => v.state !== 'done' && v.state !== 'skipped' &&
+    (v.state === 'here' || v.state === 'called' || v.j.timeto + delay * 60 > clock));
   // A scheduled time is a lower bound. Do not promise an earlier appointment after a cancellation.
   const expected = Math.max(j.timefrom + delay * 60, clock + ahead.reduce((s, v) =>
     s + Math.max(0, v.j.timeto - Math.max(v.j.timefrom, clock - delay * 60)), 0));
