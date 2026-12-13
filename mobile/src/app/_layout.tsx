@@ -2,12 +2,12 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppProvider, useApp } from '@/state/app';
-import { BrandMark } from '@/ui/brand';
+import { LaunchIntro } from '@/ui/launch-intro';
 import { ToastProvider } from '@/ui/kit';
 import { useMotion } from '@/ui/motion';
 import { LockScreen, PinConfirm, PinSetup } from '@/ui/pinpad';
@@ -25,7 +25,20 @@ export default function RootLayout() {
 }
 
 function Root({ fontsReady }: { fontsReady: boolean }) {
-  const { ready, session, prefs, locked, pinPrompt } = useApp();
+  const { ready, prefs } = useApp();
+  const [launching, setLaunching] = useState(true);
+  const finishLaunch = useCallback(() => setLaunching(false), []);
+  const loaded = ready && fontsReady;
+  return (
+    <>
+      {loaded && <Navigation />}
+      {launching && <LaunchIntro ready={loaded} calm={prefs.calm} onFinish={finishLaunch} />}
+    </>
+  );
+}
+
+function Navigation() {
+  const { session, prefs, locked, pinPrompt } = useApp();
   const t = useTheme();
   const motion = useMotion();
   // Native screen transitions: iPhone-style pushes on both platforms, a fade on slow phones, none with Reduce Motion.
@@ -34,14 +47,6 @@ function Root({ fontsReady }: { fontsReady: boolean }) {
   useEffect(() => {
     SystemUI.setBackgroundColorAsync(t.c.bg).catch(() => {});
   }, [t.c.bg]);
-
-  if (!ready || !fontsReady) {
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.c.bg }}>
-        <BrandMark size={72} />
-      </View>
-    );
-  }
 
   const role = session?.role;
   // While the code is asked, screen readers (TalkBack, VoiceOver) must not wander into the app underneath.

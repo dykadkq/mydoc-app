@@ -4,10 +4,10 @@ import { View } from 'react-native';
 import { useTheme } from '@/ui/theme';
 
 /** The MyDoc mark: an "M" with a small coral cross above its notch. On a violet tile, like the app icon. */
-export function BrandMark({ size = 48, onTile = true }: { size?: number; onTile?: boolean }) {
+export function BrandMark({ size = 48, onTile = true, letterColor }: { size?: number; onTile?: boolean; letterColor?: string }) {
   const t = useTheme();
   const w = size;
-  const letter = onTile ? '#FFFFFF' : t.c.primary;
+  const letter = letterColor ?? (onTile ? '#FFFFFF' : t.c.primary);
   const stroke = w * 0.115;
   const arm = w * 0.085;
   const thick = w * 0.045;
