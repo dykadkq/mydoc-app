@@ -1,8 +1,8 @@
 import { isRunningInExpoGo } from 'expo';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, useAnimatedValue, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Platform, Pressable, StyleSheet, useAnimatedValue, View } from 'react-native';
 
 import { BrandMark } from '@/ui/brand';
 import { transition, useMotion } from '@/ui/motion';
@@ -10,6 +10,11 @@ import { useTheme } from '@/ui/theme';
 
 // Let the native splash hand off to the matching vector mark without a second fade.
 if (!isRunningInExpoGo()) SplashScreen.setOptions({ duration: 0 });
+// The native splash stays until this intro has drawn its first frame under it. Left to expo-router, Android hides
+// it only once the app is loaded, which is the moment the animation starts: most of it played behind the splash.
+void SplashScreen.preventAutoHideAsync().catch(() => {});
+/** Android removes its splash view a frame or two after hide(): start a beat later so the first frames are seen. */
+const HANDOFF_MS = Platform.OS === 'android' ? 160 : 0;
 
 // The artwork in the 168 pt adaptive icon includes launcher padding.
 const SIZE = 116;
@@ -20,9 +25,24 @@ export function LaunchIntro({ ready, calm, onFinish }: { ready: boolean; calm: b
   const motion = useMotion();
   const level = calm ? 'off' : motion;
   const progress = useAnimatedValue(0);
+  // True once the native splash is gone and this screen is what the person sees.
+  const [visible, setVisible] = useState(false);
+  const handedOff = useRef(false);
+  const handOff = useCallback(() => {
+    if (handedOff.current) return;
+    handedOff.current = true;
+    SplashScreen.hide();
+    setTimeout(() => setVisible(true), HANDOFF_MS);
+  }, []);
+
+  // Never leave the app behind the native splash, whatever happens to the first layout.
+  useEffect(() => {
+    const safety = setTimeout(handOff, 3000);
+    return () => clearTimeout(safety);
+  }, [handOff]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !visible) return;
     if (level === 'off') {
       onFinish();
       return;
@@ -32,7 +52,7 @@ export function LaunchIntro({ ready, calm, onFinish }: { ready: boolean; calm: b
       if (finished) onFinish();
     });
     return () => animation.stop();
-  }, [ready, level, progress, onFinish]);
+  }, [ready, visible, level, progress, onFinish]);
 
   const curve = (inputRange: number[], outputRange: number[]) =>
     progress.interpolate({ inputRange, outputRange, extrapolate: 'clamp' });
@@ -44,7 +64,7 @@ export function LaunchIntro({ ready, calm, onFinish }: { ready: boolean; calm: b
   const pulse = curve([0, 0.07, 0.15, 0.21, 0.29, 0.4, 0.5], [1, 1.012, 1.066, 1.08, 1.054, 1.01, 1]);
 
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: t.c.primary, opacity }]}>
+    <Animated.View onLayout={handOff} style={[StyleSheet.absoluteFill, { backgroundColor: t.c.primary, opacity }]}>
       <StatusBar style="light" />
       <Pressable
         accessible={false}
