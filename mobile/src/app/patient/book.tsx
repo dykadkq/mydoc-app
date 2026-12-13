@@ -24,7 +24,8 @@ const NEAREST = 'nearest';
 export default function Book() {
   const t = useTheme();
   const { api, tick } = useApp();
-  const params = useLocalSearchParams<{ focus?: string }>();
+  // q: opened from a relative's screening invitation or another screen with a search already in mind.
+  const params = useLocalSearchParams<{ focus?: string; q?: string }>();
   const search = useRef<TextInputInstance>(null);
   const [picked, setPicked] = useState<Place | null>(lastPlace);
   const initialPlace = useLoad(async () => lastPlace ?? defaultPlace(api), [api]);
@@ -45,6 +46,14 @@ export default function Book() {
   useEffect(() => {
     if (params.focus) setTimeout(() => search.current?.focus(), 350);
   }, [params.focus]);
+
+  useEffect(() => {
+    if (params.q) {
+      setCategory(null);
+      setServiceId(null);
+      setQuery(params.q);
+    }
+  }, [params.q]);
 
   const pick = (p: Place) => {
     setPicked(p);

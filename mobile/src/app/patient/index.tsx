@@ -14,6 +14,7 @@ import { AppointmentCard, AppointmentSheet } from '@/ui/appointments';
 import { Async, Avatar, Button, Card, Empty, Gap, Icon, IconButton, Row, Screen, Section, Skeleton, Txt, useToast, type IconName } from '@/ui/kit';
 import { ClinicCard } from '@/ui/clinic';
 import { FollowUpCard, WaitCard } from '@/ui/offers';
+import { ScreeningInvites } from '@/ui/screening';
 import { RouteSheet } from '@/ui/route';
 import { FadeIn } from '@/ui/motion';
 import { SIGN_IN_HREF, SignInCard, useIsGuest } from '@/ui/signin';
@@ -159,6 +160,7 @@ export default function Home() {
                   <WaitCard w={w} onLeave={() => leave(w)} />
                 </FadeIn>
               ))}
+            <ScreeningInvites />
             {d.follow.map((f, i) => (
               <FadeIn key={f.id} index={i + 1} style={{ marginTop: 14 }}>
                 <FollowUpCard f={f} />

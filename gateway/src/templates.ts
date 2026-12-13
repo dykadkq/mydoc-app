@@ -59,6 +59,8 @@ export const TEMPLATES: ProtocolTemplate[] = [
           { id: 'prescriptions', label: 'Назначения', type: 'multiline' },
           { id: 'recommendations', label: 'Рекомендации', type: 'multiline', required: true },
           { id: 'next_visit', label: 'Повторный приём', type: 'date' },
+          // The patient then gets «Обследование для семьи» and chooses whom to tell (screening.ts, MANUAL_MARK).
+          { id: 'family_screening', label: 'Рекомендовано обследование родственников', type: 'checkbox' },
         ],
       },
     ],

@@ -18,6 +18,7 @@ import { exposure, outageImpact, visitValue } from './outage-impact.ts';
 import { EQUIPMENT } from './outages.ts';
 import { cleanFio, validIin } from './profiles.ts';
 import { RELATIONS } from './family.ts';
+import { rulesFor, type ScreeningRule, type ScreeningStore } from './screening.ts';
 import type { FamilyRow, FamilyStore, Relation } from './family.ts';
 import type { ProfileRow, ProfileStore } from './profiles.ts';
 import { documentsFor, labsFor } from './stubs.ts';
@@ -96,6 +97,8 @@ export type Deps = {
   profiles: ProfileStore;
   /** Family mode: relatives added by IIN, with their consent (family.ts). */
   family: FamilyStore;
+  /** «Обследование для семьи»: recommendations a patient sent to relatives (screening.ts). */
+  screening: ScreeningStore;
   sender: MessageSender;
   secret: string;
   demo: boolean;
@@ -184,6 +187,8 @@ const CODES_PER_HOUR = 5;
 const FAMILY_LOOKUPS_PER_HOUR = 10;
 /** WhatsApp consent codes to one relative's number, whoever asks. */
 const FAMILY_CODES_PER_HOUR = 3;
+/** Family-screening messages a patient may send in an hour, to all relatives together. */
+const SCREENING_SHARES_PER_HOUR = 10;
 /** A relative has this long to pass on the consent code. */
 const FAMILY_CODE_MS = 30 * 60_000;
 const DICTATION_PER_HOUR = 40;
@@ -2236,6 +2241,116 @@ export class Gateway {
     const row = (await this.deps.family.byOwner(s.phone)).find((r) => r.id === id);
     if (!row || !(await this.deps.family.remove(s.phone, id))) throw new HttpError(404, 'Такого члена семьи нет.', 'not_found');
     await this.audit(s, 'family_removed', row.cards[0]?.clinic_id ?? null, row.cards[0]?.patient_id ?? null, {});
+    return { ok: true };
+  }
+
+  // ============ family screening («Обследование для семьи») ============
+
+  /**
+   * Recommendations from the patient's own conclusions of the last year: an ICD code from screening.ts, or the doctor's
+   * tick in the protocol. The diagnosis is the patient's own record, so the patient sees it here in full.
+   */
+  private async screeningRecs(s: Session) {
+    const since = addDays(todayLocal(this.now), -365);
+    const out: { key: string; rule: ScreeningRule; visit: VisitDto; diagnosis: string | null }[] = [];
+    for (const v of await this.patientVisits(s)) {
+      if (v.date < since) continue;
+      const text = v.sections.map((x) => `${x.title}: ${x.text}`).join('\n');
+      for (const rule of rulesFor(text)) {
+        const diagnosis = v.sections.find((x) => /диагноз/i.test(x.title))?.text ?? v.sections.find((x) => /заключение/i.test(x.title))?.text ?? null;
+        out.push({ key: `${v.clinicId}:${v.id}:${rule.id}`, rule, visit: v, diagnosis });
+      }
+    }
+    return out;
+  }
+
+  /** Relatives who can get a recommendation: adults in the family who gave consent and have a phone of their own. */
+  private async screeningRelatives(s: Session) {
+    const today = todayLocal(this.now);
+    return (await this.deps.family.byOwner(s.phone)).filter(
+      (r) => r.status === 'confirmed' && !!r.member_phone && r.member_phone !== s.phone && (ageOn(r.birth_date, today) ?? 99) >= 18,
+    );
+  }
+
+  async screeningList(s: Session) {
+    if (s.role === 'guest') return { recommendations: [], relatives: [] };
+    this.patientOnly(s);
+    const [recs, relatives, sent] = await Promise.all([this.screeningRecs(s), this.screeningRelatives(s), this.deps.screening.sentBy(s.phone)]);
+    const nameOf = (phone: string) => shortFio(relatives.find((r) => r.member_phone === phone)?.member_name ?? '') || maskPhone(phone);
+    return {
+      recommendations: recs.map((r) => ({
+        key: r.key,
+        title: r.rule.title,
+        reason: r.rule.reason,
+        who: r.rule.who,
+        tests: r.rule.tests,
+        search: r.rule.search,
+        clinicName: r.visit.clinicName,
+        date: r.visit.date,
+        doctorName: r.visit.doctorName,
+        diagnosis: r.diagnosis,
+        sentTo: sent.filter((x) => x.rec_key === r.key).map((x) => ({ name: nameOf(x.to_phone), at: x.created_at })),
+      })),
+      relatives: relatives.map((r) => ({ id: r.id, name: shortFio(r.member_name), relation: r.relation })),
+    };
+  }
+
+  /**
+   * The patient sends a recommendation to the relatives they picked. The message names the tests; the reason goes only
+   * with the patient's consent and never the conclusion. One relative gets one recommendation once.
+   */
+  async screeningShare(s: Session, b: { key: unknown; memberIds: unknown; withReason: unknown }) {
+    this.patientOnly(s);
+    const ids = Array.isArray(b.memberIds) ? b.memberIds.filter((x): x is number => Number.isSafeInteger(x)) : [];
+    if (!ids.length || ids.length > 10) throw new HttpError(422, 'Выберите, кому отправить рекомендацию.', 'validation');
+    const rec = (await this.screeningRecs(s)).find((r) => r.key === b.key);
+    if (!rec) throw new HttpError(404, 'Рекомендация не найдена.', 'not_found');
+    const relatives = await this.screeningRelatives(s);
+    const chosen = ids.map((id) => relatives.find((r) => r.id === id));
+    if (chosen.some((r) => !r)) throw new HttpError(404, 'Этого человека нет среди родственников, давших согласие.', 'not_found');
+    const k = await this.limitKey(`screening-from:${s.phone}`);
+    const f = await this.deps.limits.get(k);
+    const w = f && f.until > this.now ? f : { count: 0, until: this.now + 3_600_000 };
+    if (w.count + chosen.length > SCREENING_SHARES_PER_HOUR) throw new HttpError(429, 'Слишком много рекомендаций за час. Попробуйте позже.', 'locked');
+    const already = await this.deps.screening.sentBy(s.phone);
+    const reason = b.withReason === true ? rec.rule.reason : null;
+    const results: { memberId: number; name: string; status: 'sent' | 'already' }[] = [];
+    for (const r of chosen as FamilyRow[]) {
+      const phone = r.member_phone!;
+      if (already.some((x) => x.rec_key === rec.key && x.to_phone === phone)) {
+        results.push({ memberId: r.id!, name: shortFio(r.member_name), status: 'already' });
+        continue;
+      }
+      await this.throttleSend(`screening-to:${phone}`);
+      const text =
+        `MyDoc: ${shortFio(s.name)} советует вам пройти обследование: ${rec.rule.tests.join(', ')}.` +
+        (reason ? ` Причина: ${reason}.` : '') +
+        ' Записаться можно в приложении MyDoc.';
+      await this.deps.sender.send(phone, text).catch(() => false);
+      await this.deps.screening.add({
+        from_phone: s.phone, from_name: shortFio(s.name), to_phone: phone, rec_key: rec.key, tests: rec.rule.tests, search: rec.rule.search,
+        reason, created_at: new Date(this.now).toISOString(), dismissed_at: null,
+      });
+      results.push({ memberId: r.id!, name: shortFio(r.member_name), status: 'sent' });
+    }
+    await this.deps.limits.put(k, { count: w.count + results.filter((x) => x.status === 'sent').length, until: w.until });
+    // The audit keeps which rule and how many, not the diagnosis or the relatives' numbers.
+    await this.audit(s, 'screening_shared', rec.visit.clinicId, null, { rule: rec.rule.id, sent: results.filter((x) => x.status === 'sent').length, withReason: !!reason });
+    return { results };
+  }
+
+  /** Recommendations relatives sent to this patient: the tests, the sender's name and, if allowed, the reason. */
+  async screeningInvites(s: Session) {
+    if (s.role === 'guest') return [];
+    this.patientOnly(s);
+    return (await this.deps.screening.sentTo(s.phone))
+      .filter((r) => !r.dismissed_at)
+      .map((r) => ({ id: r.id, fromName: r.from_name, tests: r.tests, reason: r.reason, search: r.search, date: r.created_at }));
+  }
+
+  async screeningDismiss(s: Session, id: number) {
+    this.patientOnly(s);
+    if (!(await this.deps.screening.dismiss(s.phone, id, new Date(this.now).toISOString()))) throw new HttpError(404, 'Приглашение не найдено.', 'not_found');
     return { ok: true };
   }
 

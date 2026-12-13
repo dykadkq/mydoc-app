@@ -278,6 +278,26 @@ create table if not exists public.visit_queue (
 -- 1.5: «Пригласить в кабинет» (called) and «Не подошёл» (skipped). For a table created before, swap the check.
 alter table public.visit_queue drop constraint if exists visit_queue_state_check;
 alter table public.visit_queue add constraint visit_queue_state_check check (state in ('settings', 'here', 'called', 'skipped', 'done'));
+
+create table if not exists public.screening_invites (
+  id           bigint      generated always as identity primary key,
+  from_phone   text        not null check (from_phone ~ '^7[0-9]{10}$'),
+  from_name    text        not null check (char_length(from_name) <= 100),
+  to_phone     text        not null check (to_phone ~ '^7[0-9]{10}$'),
+  rec_key      text        not null check (char_length(rec_key) <= 100),
+  tests        jsonb       not null check (jsonb_typeof(tests) = 'array'),
+  search       text        not null default '' check (char_length(search) <= 40),
+  reason       text        check (char_length(reason) <= 120),
+  created_at   timestamptz not null default now(),
+  dismissed_at timestamptz,
+  unique (from_phone, to_phone, rec_key)
+);
+comment on table public.screening_invites is 'Family screening: a patient recommends tests to relatives who consented in family mode. Holds the tests and, only with the patient''s consent, a short reason; never the diagnosis. Only the gateway reads and writes here.';
+alter table public.screening_invites enable row level security;
+revoke all on table public.screening_invites from anon, authenticated, public;
+revoke all on table public.screening_invites from service_role;
+grant select, insert, update on table public.screening_invites to service_role;
+
 alter table public.visit_queue enable row level security;
 revoke all on table public.visit_queue from anon, authenticated, public;
 grant select, insert, update, delete on table public.visit_queue to service_role;

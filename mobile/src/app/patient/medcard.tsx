@@ -12,6 +12,7 @@ import { FadeIn } from '@/ui/motion';
 import { SignInCard, useIsGuest } from '@/ui/signin';
 import { useTheme } from '@/ui/theme';
 import { VisitRow } from '@/ui/visits';
+import { FamilyScreening } from '@/ui/screening';
 
 /** Sections MyDoc's API has no methods for: they open screens backed by gateway stubs, marked as such. */
 const EXTRA: [IconName, string, string][] = [
@@ -96,6 +97,9 @@ export default function Medcard() {
           </Card>
         ))}
       </ScrollView>
+
+      {/* Diagnoses that concern relatives: only on the patient's own records, not a relative's. */}
+      {person ? null : <FamilyScreening />}
 
       <Section title={tr('Заключения')} />
       <Async

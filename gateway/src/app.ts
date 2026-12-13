@@ -148,6 +148,14 @@ const routes: Route[] = [
   ['POST', /^\/patient\/family\/(\d+)\/confirm$/, async ({ gw, p, body, session }) => gw.familyConfirm(await session(), n(p[0]), (await body()).code)],
   ['POST', /^\/patient\/family\/(\d+)\/resend$/, async ({ gw, p, session }) => gw.familyResend(await session(), n(p[0]))],
   ['DELETE', /^\/patient\/family\/(\d+)$/, async ({ gw, p, session }) => gw.familyRemove(await session(), n(p[0]))],
+  // «Обследование для семьи»: recommendations from the patient's conclusions, sent only to relatives they pick.
+  ['GET', /^\/patient\/screening$/, async ({ gw, session }) => gw.screeningList(await session())],
+  ['POST', /^\/patient\/screening\/share$/, async ({ gw, body, session }) => {
+    const b = await body();
+    return gw.screeningShare(await session(), { key: b.key, memberIds: b.memberIds, withReason: b.withReason });
+  }],
+  ['GET', /^\/patient\/screening\/invites$/, async ({ gw, session }) => gw.screeningInvites(await session())],
+  ['DELETE', /^\/patient\/screening\/invites\/(\d+)$/, async ({ gw, p, session }) => gw.screeningDismiss(await session(), n(p[0]))],
   ['GET', /^\/patient\/children$/, async ({ gw, session }) => gw.patientChildren(await session())],
   ['POST', /^\/patient\/children\/([\w-]+)\/(\d+)\/access$/, async ({ gw, p, session }) => gw.requestChildAccess(await session(), p[0], n(p[1]))],
   ['GET', /^\/patient\/children\/([\w-]+)\/(\d+)\/visits$/, async ({ gw, p, session }) => gw.childVisits(await session(), p[0], n(p[1]))],

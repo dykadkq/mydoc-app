@@ -23,6 +23,7 @@ export type AuditAction =
   | 'family_added'
   | 'family_confirmed'
   | 'family_removed'
+  | 'screening_shared'
   | 'patients_searched'
   | 'guardian_rejected';
 

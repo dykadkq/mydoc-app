@@ -98,6 +98,24 @@ export type BookingOverlap = {
   alternatives: { date: string; time: string }[];
 };
 
+/** «Обследование для семьи»: one of the patient's own diagnoses that concerns relatives too. */
+export type ScreeningRec = {
+  key: string;
+  title: string;
+  reason: string;
+  who: 'contacts' | 'blood' | 'family';
+  tests: string[];
+  search: string;
+  clinicName: string;
+  date: string;
+  doctorName: string;
+  diagnosis: string | null;
+  sentTo: { name: string; at: string }[];
+};
+export type ScreeningList = { recommendations: ScreeningRec[]; relatives: { id: number; name: string; relation: string }[] };
+/** A recommendation a relative sent to this patient: tests and, if allowed, a short reason; never the diagnosis. */
+export type ScreeningInvite = { id: number; fromName: string; tests: string[]; reason: string | null; search: string; date: string };
+
 export type Visit = {
   id: number;
   clinicId: string;
