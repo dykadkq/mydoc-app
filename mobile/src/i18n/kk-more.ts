@@ -1,5 +1,7 @@
 /** Kazakh for the screens added in the Expo version (chats, the new booking, the owner's concierge). Machine-assisted: proofread before a release. */
 export const kkMore: Record<string, string> = {
+  'Специальности': 'Мамандықтар',
+  'К номеру привязано несколько взрослых карт. Уточните привязку в клинике.': 'Нөмірге бірнеше ересек адамның картасы тіркелген. Тіркелуді клиникадан нақтылаңыз.',
   'Все клиники': 'Барлық клиникалар',
   'Наложение приёмов': 'Қабылдау уақыттары қабаттасады',
   'Проверяем расписание…': 'Кестені тексеріп жатырмыз…',

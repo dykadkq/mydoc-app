@@ -35,5 +35,6 @@ export async function defaultPlace(api: Api): Promise<Place> {
   const clinic = clinics.find((c) => c.hasCard) ?? clinics[0];
   if (!clinic) throw new Error('no clinics');
   const branches = await getBranches(api, clinic.id);
+  if (!branches.length) throw new Error('no branches');
   return { clinic, branch: branches[0] };
 }

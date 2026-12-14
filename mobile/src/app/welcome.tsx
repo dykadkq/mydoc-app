@@ -1,10 +1,10 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { useState } from 'react';
+import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ApiError, errorText } from '@/api/client';
+import { errorText } from '@/api/client';
 import type { Role, SessionDto } from '@/api/types';
 import { tr } from '@/i18n';
 import { useApp } from '@/state/app';
@@ -34,52 +34,21 @@ export default function Welcome() {
   const t = useTheme();
   const toast = useToast();
   const insets = useSafeAreaInsets();
-  const { api, prefs, setPrefs, meta, loadMeta, signIn } = useApp();
-  const [busy, setBusy] = useState<Role | null>(null);
+  const { api, prefs, setPrefs, signIn } = useApp();
+  const [busy, setBusy] = useState(false);
   const [staff, setStaff] = useState(false);
-
-  useEffect(() => {
-    if (!meta) void loadMeta();
-  }, [meta, loadMeta]);
-
-  const enter = async (role: Role) => {
-    setBusy(role);
-    try {
-      const m = meta ?? (await loadMeta());
-      const account = m?.demo ? m.demoAccounts.find((a) => a.role === role) : undefined;
-      if (!account) {
-        toast(tr('Быстрый вход сейчас выключен. Войдите по своему номеру.'), { error: true });
-        setStaff(false);
-        router.push('/login');
-        return;
-      }
-      const s = await api.post<SessionDto>('/auth/login', { login: account.email ?? account.phone, password: account.password });
-      await signIn({ ...s, guest: true });
-      setStaff(false);
-      router.replace('/');
-    } catch (e) {
-      toast(errorText(e), { error: true });
-    } finally {
-      setBusy(null);
-    }
-  };
 
   /** «Войти»: straight into the app with no account at all, nobody else's name or records. */
   const enterAsGuest = async () => {
-    setBusy('guest');
+    setBusy(true);
     try {
       const s = await api.post<SessionDto>('/auth/guest');
       await signIn({ ...s, guest: true });
       router.replace('/');
     } catch (e) {
-      // A gateway from before guests (404) still lets people in with the test patient, as the app did before.
-      if (e instanceof ApiError && e.status === 404) {
-        setBusy(null);
-        return enter('patient');
-      }
       toast(errorText(e), { error: true });
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -124,7 +93,7 @@ export default function Welcome() {
         {/* The way in sits low on the screen, where the thumb is. */}
         <View style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 28, gap: 12 }}>
           <FadeIn delay={120}>
-            <Button title={tr('Войти в кабинет')} icon="arrow-forward" disabled={busy !== null} onPress={() => router.push('/login?as=patient')} />
+            <Button title={tr('Войти в кабинет')} icon="arrow-forward" disabled={busy} onPress={() => router.push('/login?as=patient')} />
           </FadeIn>
           <FadeIn delay={140}>
             <Txt v="caption" center>
@@ -134,8 +103,8 @@ export default function Welcome() {
           {/* The two quieter ways in sit together as one group, not spread out like the main button. */}
           <FadeIn delay={160}>
             <View style={{ marginTop: 2 }}>
-              <Button title={tr('Посмотреть без входа')} variant="ghost" size="sm" icon="eye-outline" loading={busy === 'guest' || busy === 'patient'} disabled={busy !== null} onPress={() => void enterAsGuest()} />
-              <Button title={tr('Войти как врач или руководитель')} variant="ghost" size="sm" icon="medkit-outline" disabled={busy !== null} onPress={() => setStaff(true)} />
+              <Button title={tr('Посмотреть без входа')} variant="ghost" size="sm" icon="eye-outline" loading={busy} disabled={busy} onPress={() => void enterAsGuest()} />
+              <Button title={tr('Войти как врач или руководитель')} variant="ghost" size="sm" icon="medkit-outline" disabled={busy} onPress={() => setStaff(true)} />
             </View>
           </FadeIn>
           <FadeIn delay={180}>
@@ -168,7 +137,7 @@ export default function Welcome() {
                 setStaff(false);
                 router.push(`/login?as=${r.role}`);
               }}
-              disabled={busy !== null}
+              disabled={busy}
               accessibilityRole="button"
               accessibilityLabel={tr(r.title)}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: t.c.surfaceAlt, borderRadius: 22, padding: 16 }}
@@ -191,7 +160,7 @@ export default function Welcome() {
                 </Txt>
                 <Txt v="caption">{tr(r.text)}</Txt>
               </View>
-              {busy === r.role ? <ActivityIndicator color={t.c.primary} /> : <Icon name="arrow-forward-circle" size={28} color={t.c.primary} />}
+              <Icon name="arrow-forward-circle" size={28} color={t.c.primary} />
             </Tap>
           ))}
         </View>

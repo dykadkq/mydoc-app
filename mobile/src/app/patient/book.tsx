@@ -5,7 +5,7 @@ import { Pressable, ScrollView, TextInput, View, type TextInputInstance } from '
 import type { Doctor, Service, Slots } from '@/api/types';
 import { tr } from '@/i18n';
 import { addDays, longDate, money, plural, todayYmd } from '@/lib/format';
-import { defaultPlace, getDoctors, getServices, getSlots, mainService, type Place } from '@/lib/catalog';
+import { defaultPlace, getBranches, getDoctors, getServices, getSlots, mainService, type Place } from '@/lib/catalog';
 import { useLoad } from '@/lib/useLoad';
 import { favKey, toggleFavorite, useFavorites } from '@/lib/favorites';
 import { useApp } from '@/state/app';
@@ -33,6 +33,7 @@ export default function Book() {
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
+  const [specialty, setSpecialty] = useState<string | null>(null);
   const [serviceId, setServiceId] = useState<number | null>(null);
   const [day, setDay] = useState<string>(NEAREST);
   const [onlyFav, setOnlyFav] = useState(false);
@@ -49,6 +50,7 @@ export default function Book() {
 
   useEffect(() => {
     if (params.q) {
+      setSpecialty(null);
       setCategory(null);
       setServiceId(null);
       setQuery(params.q);
@@ -57,6 +59,9 @@ export default function Book() {
 
   const pick = (p: Place) => {
     setPicked(p);
+    setQuery('');
+    setDay(NEAREST);
+    setSpecialty(null);
     setCategory(null);
     setServiceId(null);
     // Favourites belong to a clinic: the filter left on would show an empty list in the next one.
@@ -65,6 +70,11 @@ export default function Book() {
 
   // Keep the placeholders until the first branch is known. An empty list means the server returned no results.
   const placeKey = place ? `${place.clinic.id}:${place.branch.id}` : '';
+  const clinic = place?.clinic;
+  const branches = useLoad(
+    async () => clinic ? getBranches(api, clinic.id) : [],
+    [tick], { key: clinic?.id ?? '' },
+  );
   const services = useLoad<Service[] | undefined>(
     async () => (place ? getServices(api, { clinicId: place.clinic.id, branchId: place.branch.id }) : undefined),
     [tick], { key: placeKey },
@@ -78,10 +88,12 @@ export default function Book() {
   const categories = useMemo(() => [...new Set((services.data ?? []).map((s) => s.categoryName))], [services.data]);
   const inCategory = useMemo(() => (services.data ?? []).filter((s) => s.categoryName === category), [services.data, category]);
   const chosen = services.data?.find((s) => s.id === serviceId) ?? null;
+  const specialties = useMemo(() => [...new Set((doctors.data ?? []).map((d) => d.position.trim()).filter(Boolean))], [doctors.data]);
 
   const q = query.trim().toLowerCase();
   const favCount = place ? (doctors.data ?? []).filter((d) => favorites.has(favKey(place.clinic.id, d.id))).length : 0;
   const shownDoctors = (doctors.data ?? [])
+    .filter((d) => !specialty || d.position.trim() === specialty)
     .filter((d) => !q || d.name.toLowerCase().includes(q) || d.position.toLowerCase().includes(q))
     .filter((d) => !onlyFav || (place && favorites.has(favKey(place.clinic.id, d.id))))
     // Favourites first even without the filter: the doctors a patient goes back to are at the top.
@@ -89,6 +101,7 @@ export default function Book() {
   const serviceHits = q.length >= 2 ? (services.data ?? []).filter((s) => s.name.toLowerCase().includes(q) || s.categoryName.toLowerCase().includes(q)).slice(0, 6) : [];
 
   const chooseCategory = (c: string | null) => {
+    setSpecialty(null);
     setCategory(c);
     const first = c ? (services.data ?? []).find((s) => s.categoryName === c) : undefined;
     setServiceId(first?.id ?? null);
@@ -111,6 +124,14 @@ export default function Book() {
         {tr('Запись к врачу')}
       </Txt>
       <PlaceButton place={place} onPress={() => setPicking(true)} />
+      {clinic && branches.data && branches.data.length > 1 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }} contentContainerStyle={{ gap: 8 }}>
+          {branches.data.map((branch) => (
+            <Chip key={branch.id} icon="location-outline" label={branch.name} selected={branch.id === place?.branch.id}
+              onPress={() => { if (branch.id !== place?.branch.id) pick({ clinic, branch }); }} />
+          ))}
+        </ScrollView>
+      )}
 
       <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: t.c.surface, borderRadius: 18, paddingHorizontal: 16, height: 50 }}>
         <Icon name="search" size={20} color={t.c.mist} />
@@ -138,6 +159,7 @@ export default function Book() {
             <Pressable
               key={s.id}
               onPress={() => {
+                setSpecialty(null);
                 setCategory(s.categoryName);
                 setServiceId(s.id);
                 setQuery('');
@@ -158,6 +180,18 @@ export default function Book() {
         </Card>
       ) : null}
 
+      {specialties.length > 0 && (
+        <>
+          <Section title={tr('Специальности')} style={{ marginTop: 18 }} />
+          <ScrollView key={placeKey} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            <Chip label={tr('Все врачи')} selected={!specialty} onPress={() => setSpecialty(null)} />
+            {specialties.map((position) => (
+              <Chip key={position} label={tr(position)} selected={specialty === position}
+                onPress={() => setSpecialty(specialty === position ? null : position)} />
+            ))}
+          </ScrollView>
+        </>
+      )}
       <Card padding={14} style={{ marginTop: 12 }} onPress={() => setSymptoms(true)}>
         <Row gap={12}>
           <Icon name="chatbubble-ellipses-outline" size={22} color={t.c.primaryInk} />
@@ -190,7 +224,7 @@ export default function Book() {
       {category && inCategory.length > 1 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 12 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
           {inCategory.map((s) => (
-            <Chip key={s.id} label={s.name} selected={serviceId === s.id} onPress={() => setServiceId(s.id)} />
+            <Chip key={s.id} label={s.name} selected={serviceId === s.id} onPress={() => { setSpecialty(null); setServiceId(s.id); }} />
           ))}
         </ScrollView>
       ) : null}
@@ -241,6 +275,7 @@ export default function Book() {
         onClose={() => setSymptoms(false)}
         onPick={(search) => {
           setSymptoms(false);
+          setSpecialty(null);
           setOnlyFav(false);
           setCategory(null);
           setServiceId(null);

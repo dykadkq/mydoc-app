@@ -27,20 +27,21 @@ export type Prefs = {
 // Reminders start off: they need the phone's permission, asked when the user turns them on.
 const DEFAULT_PREFS: Prefs = { lang: 'ru', theme: 'system', reminders: false, textSize: 'normal', calm: false, lockAfter: 2, biometrics: false };
 export const TEXT_SCALE: Record<TextSize, number> = { normal: 1, large: 1.12, xl: 1.25 };
-const SESSION_KEY = 'mydoc.session';
+// Never restore a pre-migration demo session in the public live app.
+const SESSION_KEY = 'mydoc.session.v2';
 const PREFS_KEY = 'mydoc.prefs';
 /**
  * The user's own four-digit code for this phone. It lives in the phone's secure storage (Keychain, Android
  * Keystore) and is never sent anywhere: it unlocks the session already on the phone, the gateway knows nothing of it.
  */
-const PIN_KEY = 'mydoc.pin';
+const PIN_KEY = 'mydoc.pin.v2';
 /** Wrong codes in a row before the app signs out; the way back is a WhatsApp code or the password. */
 export const PIN_TRIES = 5;
 /**
  * Wrong codes so far, kept next to the code itself: closing and reopening the app must not give five fresh tries,
  * or a four-digit code could be guessed by restarting it.
  */
-const PIN_WRONG_KEY = 'mydoc.pin.wrong';
+const PIN_WRONG_KEY = 'mydoc.pin.wrong.v2';
 const readWrong = async () => Number((await SecureStore.getItemAsync(PIN_WRONG_KEY).catch(() => null)) ?? 0) || 0;
 const writeWrong = (n: number) => (n ? SecureStore.setItemAsync(PIN_WRONG_KEY, String(n)) : SecureStore.deleteItemAsync(PIN_WRONG_KEY)).catch(() => {});
 

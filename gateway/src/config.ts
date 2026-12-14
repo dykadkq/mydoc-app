@@ -134,6 +134,8 @@ function parseAccounts(raw: string | undefined): ExtraAccount[] {
 }
 
 export type GatewayOptions = {
+  /** Public deployment. Ignore demo clinics, public test credentials and demo code delivery. */
+  liveOnly?: boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
   /** Overrides for tests: account storage and demo-clinic state storage. */
@@ -169,7 +171,11 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
   } else {
     configs = DEMO_CLINICS.map((c) => ({ id: c.id, name: c.name, demo: true }));
   }
-  const demo = (env.DEMO_MODE ?? (env.CLINICS ? '0' : '1')) === '1';
+  if (opts.liveOnly) {
+    configs = configs.filter((c) => !c.demo && typeof c.token === 'string' && c.token.trim());
+    if (!configs.length) throw new Error('CLINICS needs a live MyDoc connection');
+  }
+  const demo = !opts.liveOnly && (env.DEMO_MODE ?? (env.CLINICS ? '0' : '1')) === '1';
   const traffic = env.DEMO_TRAFFIC !== '0';
 
   const creds = supabaseCredsFromEnv(env);
@@ -214,7 +220,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     .filter((p) => /^7\d{10}$/.test(p));
   const sender = opts.sender ?? (green ? (demo ? new AllowListSender(green, allow) : green) : new NoopSender());
 
-  const extra = parseAccounts(env.ACCOUNTS);
+  const extra = parseAccounts(env.ACCOUNTS).filter((a) => !opts.liveOnly || !a.demo);
   const demoClinicIds = new Set(clinics.filter((c) => c.api.mode === 'demo').map((c) => c.id));
   const demoAccounts = DEMO_ACCOUNTS.filter((a) => a.role === 'patient' || Object.keys(a.links).some((id) => demoClinicIds.has(id))).map((a) => ({
     role: a.role,
@@ -248,7 +254,9 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     profiles: opts.profiles ?? (creds ? new SupabaseProfiles(creds, opts.fetchImpl) : new MemoryProfiles()),
     outages: opts.outages ?? (creds ? new SupabaseOutages(creds, opts.fetchImpl) : new MemoryOutages()),
     sender,
-    secret,
+    // Tokens and outstanding OTPs issued in the mixed demo environment cannot authorize live access.
+    secret: opts.liveOnly ? `live-only:v1:${secret}` : secret,
+    liveLogins: opts.liveOnly ? new Set(extra.map((a) => `${a.role}:${a.phone}`)) : undefined,
     demo,
     now,
     cancelMinHours: Number(env.CANCEL_MIN_HOURS ?? 2),

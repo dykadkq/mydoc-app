@@ -101,6 +101,8 @@ export type Deps = {
   screening: ScreeningStore;
   sender: MessageSender;
   secret: string;
+  /** Only explicitly configured private logins can reuse passwords in the public deployment. */
+  liveLogins?: Set<string>;
   demo: boolean;
   now: () => number;
   /** Patients may cancel or move a visit until this many hours before it. */
@@ -493,13 +495,16 @@ export class Gateway {
     for (const c of this.deps.clinics.filter((x) => !only || only.includes(x.id))) {
       try {
         const list = (await c.api.patients({ phone }, fresh)).filter((p) => normPhone(p.phone) === phone);
+        if (this.deps.liveLogins && list.filter((p) => !minor(p)).length > 1) {
+          throw new HttpError(409, 'К номеру привязано несколько взрослых карт. Уточните привязку в клинике.', 'ambiguous_card');
+        }
         const own = list.sort((a, b) => Number(minor(a)) - Number(minor(b)) || (b.online_access ?? 1) - (a.online_access ?? 1))[0];
         if (!own) continue;
         self.set(c.id, own);
         const children = list.filter((p) => p.id !== own.id && minor(p));
         if (children.length) kids.set(c.id, children);
       } catch (e) {
-        if (fresh) throw e; // A write must not mistake an unreachable clinic for an empty calendar.
+        if (fresh || this.deps.liveLogins) throw e; // Never turn an unavailable live clinic into a new patient.
         console.error(`patients lookup failed for clinic ${c.id}`, e);
       }
     }
@@ -578,6 +583,7 @@ export class Gateway {
 
   async patientLogin(rawPhone: unknown, password: unknown) {
     const phone = this.phoneOrFail(rawPhone);
+    if (this.deps.liveLogins && !this.deps.liveLogins.has(`patient:${phone}`)) throw new HttpError(401, 'Войдите по коду из WhatsApp.', 'code_required');
     const key = `patient:${phone}`;
     await this.checkLock(key);
     const acc = await this.deps.store.get(phone, 'patient');
@@ -597,6 +603,7 @@ export class Gateway {
    * so the endpoint cannot be used to check who is a patient. In demo mode the password is returned for the demo.
    */
   async requestPatientPassword(rawPhone: unknown) {
+    if (this.deps.liveLogins) throw new HttpError(403, 'Войдите по коду из WhatsApp.', 'code_required');
     const phone = this.phoneOrFail(rawPhone);
     await this.throttleSend(`pw:${phone}`);
     await this.hourlyCodes(phone);
@@ -618,6 +625,7 @@ export class Gateway {
   // ============ auth: doctor ============
 
   private async staffAccount(phone: string, role: 'doctor' | 'manager') {
+    if (this.deps.liveLogins && !this.deps.liveLogins.has(`${role}:${phone}`)) return null;
     const acc = await this.deps.store.get(phone, role);
     if (!acc) return null;
     const links = Object.fromEntries(Object.entries(acc.links).filter(([id]) => this.deps.clinics.some((c) => c.id === id)));
@@ -688,6 +696,7 @@ export class Gateway {
     }
     const rank = (r: Role) => (r === 'manager' ? 0 : 1);
     return found
+      .filter((a) => !this.deps.liveLogins || this.deps.liveLogins.has(`${a.role}:${a.phone}`))
       .map((a) => ({ ...a, links: Object.fromEntries(Object.entries(a.links).filter(([id]) => this.deps.clinics.some((c) => c.id === id))) }))
       .sort((a, b) => rank(a.role) - rank(b.role));
   }
@@ -743,7 +752,7 @@ export class Gateway {
     let candidates = await this.staffByLogin(l);
     if (l.phone) {
       const patient = await this.deps.store.get(l.phone, 'patient');
-      if (patient) candidates.push(patient);
+      if (patient && (!this.deps.liveLogins || this.deps.liveLogins.has(`patient:${patient.phone}`))) candidates.push(patient);
     }
     // Came from «Я врач» or «Вход в кабинет»: only that role's account counts.
     if (as) candidates = candidates.filter((a) => a.role === as);
@@ -776,7 +785,8 @@ export class Gateway {
     if (!phone) return answer;
     await this.throttleSend(`otp:${phone}`);
     await this.hourlyCodes(phone);
-    const known = staff.length > 0 || (await this.findPatientCards(phone)).size > 0 || !!(await this.deps.profiles.get(phone));
+    // In live mode look up cards only after the phone number has been verified.
+    const known = !!this.deps.liveLogins || staff.length > 0 || (await this.findPatientCards(phone)).size > 0 || !!(await this.deps.profiles.get(phone));
     const code = randomDigits(6);
     await this.deps.store.putOtp({ phone, code_hash: await sha256Hex(`${phone}:${code}:${this.deps.secret}`), expires_at: this.now + CODE_TTL_MS, attempts: 0 });
     const delivered = await this.deps.sender.send(phone, `MyDoc: код для ${known ? 'входа' : 'регистрации'} — ${code}. Действует 5 минут. Никому его не сообщайте.`);
@@ -1273,7 +1283,7 @@ export class Gateway {
     const today = todayLocal(this.now);
     return Object.entries(s.links).flatMap(([clinicId, patientId]) => {
       const c = this.deps.clinics.find((x) => x.id === clinicId);
-      return c ? documentsFor(c.id, c.name, patientId, today) : [];
+      return c?.api.mode === 'demo' ? documentsFor(c.id, c.name, patientId, today) : [];
     });
   }
 

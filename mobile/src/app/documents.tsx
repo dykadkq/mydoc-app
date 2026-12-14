@@ -67,7 +67,7 @@ export default function Documents() {
             ) : (
               <Empty icon="document-text-outline" title={us ? tr('Заключений УЗИ пока нет') : tr('Заключений пока нет')} />
             )}
-            {!us ? (
+            {!us && docs.length > 0 ? (
               <>
                 <Section title={tr('Договоры и согласия')} />
                 <StubNote text="Заглушка: в API MyDoc пока нет метода документов. Так они будут выглядеть, когда клиника начнёт их отдавать." />

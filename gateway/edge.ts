@@ -15,7 +15,8 @@ const deno = (globalThis as unknown as { Deno: DenoLike }).Deno;
 
 let handler: (req: Request) => Promise<Response>;
 try {
-  const { gateway, ready } = createGateway(deno.env.toObject());
+  // The shared app must never fall back to the local rehearsal, even with a stale DEMO_MODE secret.
+  const { gateway, ready } = createGateway(deno.env.toObject(), { liveOnly: true });
   handler = createHandler(gateway, ready);
 } catch (e) {
   // A broken configuration (for example malformed CLINICS) answers with a clear error instead of crashing every request.
