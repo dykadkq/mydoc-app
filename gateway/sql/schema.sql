@@ -301,3 +301,23 @@ grant select, insert, update on table public.screening_invites to service_role;
 alter table public.visit_queue enable row level security;
 revoke all on table public.visit_queue from anon, authenticated, public;
 grant select, insert, update, delete on table public.visit_queue to service_role;
+
+-- MyDoc answers shared by gateway workers. A cloud worker lives for seconds and MyDoc takes one request in 2 s, so
+-- without this every screen started cold. Values are sealed with AES-GCM by the gateway; the request URL is kept only
+-- as a keyed hash. Nothing here is readable without the gateway secret.
+create table if not exists public.mydoc_cache (
+  scope        text        not null check (char_length(scope) <= 64),
+  url_hash     text        not null check (url_hash ~ '^[0-9a-f]{64}$'),
+  path         text        not null check (path ~ '^/[a-z]+$'),
+  value        text        not null,
+  fresh_until  bigint      not null,
+  stale_until  bigint      not null,
+  updated_at   timestamptz not null default now(),
+  primary key (scope, url_hash)
+);
+create index if not exists mydoc_cache_scope_path on public.mydoc_cache (scope, path);
+comment on table public.mydoc_cache is 'Sealed MyDoc API answers shared by gateway workers (AES-GCM, key from the gateway secret). Only the gateway reads and writes here.';
+alter table public.mydoc_cache enable row level security;
+revoke all on table public.mydoc_cache from anon, authenticated, public;
+revoke all on table public.mydoc_cache from service_role;
+grant select, insert, update, delete on table public.mydoc_cache to service_role;

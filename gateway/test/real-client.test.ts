@@ -309,3 +309,60 @@ test('after a booking the old journal is not shown, even though it is within its
   assert.equal((await api.journal({ patient_id: 1 })).length, 1);
   assert.equal(calls.filter((c) => c.url.includes('/journal')).length, 2);
 });
+
+test('a second worker reads the answer of the first from the shared store, sealed', async () => {
+  const { MemoryMyDocCache } = await import('../src/mydoc/sharedcache.ts');
+  const shared = new MemoryMyDocCache();
+  let reads = 0;
+  const fetchImpl = (async () => {
+    reads++;
+    return new Response(JSON.stringify({ IsSuccess: true, Data: [{ id: 3, fullname: 'Аладинский Вячеслав' }] }));
+  }) as unknown as typeof fetch;
+  const one = new RealMyDoc({ token: 't', fetchImpl, sleep: async () => {}, shared });
+  const two = new RealMyDoc({ token: 't', fetchImpl, sleep: async () => {}, shared });
+  await one.users({ branch_id: 2 });
+  assert.equal((await two.users({ branch_id: 2 }))[0].fullname, 'Аладинский Вячеслав');
+  assert.equal(reads, 1, 'the second worker did not ask MyDoc');
+  const stored = [...shared.rows.values()].map((r) => r.value).join();
+  assert.ok(!stored.includes('Аладинский') && !stored.includes('fullname'), 'nothing readable in the store');
+});
+
+test('a booking in one worker clears the shared journal, so another worker reads MyDoc again', async () => {
+  const { MemoryMyDocCache } = await import('../src/mydoc/sharedcache.ts');
+  const shared = new MemoryMyDocCache();
+  let rows: unknown[] = [];
+  let reads = 0;
+  const fetchImpl = (async (_u: string, init: RequestInit) => {
+    if ((init.method ?? 'GET') !== 'GET') return new Response(JSON.stringify({ IsSuccess: true, Data: { id: 9, patient_id: 1 } }));
+    reads++;
+    return new Response(JSON.stringify({ IsSuccess: true, Data: rows }));
+  }) as unknown as typeof fetch;
+  const one = new RealMyDoc({ token: 't', fetchImpl, sleep: async () => {}, shared });
+  const two = new RealMyDoc({ token: 't', fetchImpl, sleep: async () => {}, shared });
+  assert.deepEqual(await one.journal({ patient_id: 1 }), []);
+  await one.createAppointment({ branch_id: 1, master_id: 2, service_ids: '3', day: '2026-12-12', time_from: '10:00', country_id: 1, source: 54, cl_id: 1 });
+  rows = [{ id: 9, patient_id: 1, day: 0, timefrom: 0, timeto: 0, master_id: 2, status: 1, rec_status: 1, branch_id: 1, details: [] }];
+  assert.equal((await two.journal({ patient_id: 1 })).length, 1);
+  assert.equal(reads, 2);
+});
+
+test('free slots are never shared between workers', async () => {
+  const { MemoryMyDocCache } = await import('../src/mydoc/sharedcache.ts');
+  const shared = new MemoryMyDocCache();
+  const { api } = fake(() => ok([]));
+  const withStore = new RealMyDoc({ token: 't', fetchImpl: (async () => new Response(JSON.stringify({ IsSuccess: true, Data: [] }))) as unknown as typeof fetch, sleep: async () => {}, shared });
+  await withStore.availability({ branch_id: 1, service_ids: '2', staff_id: 3 });
+  await withStore.patients({ phone: '77000000001' });
+  assert.equal(shared.rows.size, 0);
+  void api;
+});
+
+test('a card read by its number is shared, a lookup by phone is not', async () => {
+  const { MemoryMyDocCache } = await import('../src/mydoc/sharedcache.ts');
+  const shared = new MemoryMyDocCache();
+  const fetchImpl = (async () => new Response(JSON.stringify({ IsSuccess: true, Data: [{ id: 5, fio: 'Пациент' }] }))) as unknown as typeof fetch;
+  const api = new RealMyDoc({ token: 't', fetchImpl, sleep: async () => {}, shared });
+  await api.patients({ id: 5 });
+  await api.patients({ phone: '77000000001' });
+  assert.deepEqual([...shared.rows.values()].map((r) => r.path), ['/patients']);
+});

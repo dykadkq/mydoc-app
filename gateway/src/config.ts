@@ -50,6 +50,7 @@ import { RealMyDoc } from './mydoc/real.ts';
 import { MockMyDoc } from './mydoc/mock.ts';
 import { PersistentDemoMyDoc, SupabaseDemoStateStore } from './mydoc/persistent.ts';
 import type { DemoStateStore } from './mydoc/persistent.ts';
+import { SupabaseMyDocCache } from './mydoc/sharedcache.ts';
 import { DEMO_ACCOUNTS, DEMO_CLINICS, DEMO_CONTACTS } from './mydoc/fixtures.ts';
 import { BookingLocks } from './booking-locks.ts';
 import { MemoryStore, SupabaseStore } from './store.ts';
@@ -190,7 +191,9 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     if (!cfg.id || !cfg.name) throw new Error('Each clinic needs "id" and "name"');
     let api: MyDocApi;
     if (cfg.token) {
-      api = new RealMyDoc({ token: cfg.token, baseUrl: env.MYDOC_BASE_URL, fetchImpl: opts.fetchImpl, now });
+      // Cloud workers live for seconds: keep MyDoc answers in the database, sealed, so the next worker does not start cold.
+      const shared = creds ? new SupabaseMyDocCache(creds, cfg.id, env.SESSION_SECRET ?? creds.key, opts.fetchImpl) : undefined;
+      api = new RealMyDoc({ token: cfg.token, baseUrl: env.MYDOC_BASE_URL, fetchImpl: opts.fetchImpl, now, shared });
     } else if (cfg.demo) {
       const seed = DEMO_CLINICS.find((d) => d.id === cfg.id)?.seed;
       if (!seed) throw new Error(`Demo clinic "${cfg.id}" not found; use one of: ${DEMO_CLINICS.map((d) => d.id).join(', ')}`);

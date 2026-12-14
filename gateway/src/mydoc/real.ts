@@ -10,6 +10,7 @@
  */
 
 import { todayLocal } from '../time.ts';
+import type { SharedCache } from './sharedcache.ts';
 import { tidy } from './tidy.ts';
 import type {
   CreateAppointmentBody,
@@ -50,6 +51,8 @@ export type RealOptions = {
   fetchImpl?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Answers kept between gateway workers (a cloud worker lives for seconds). */
+  shared?: SharedCache;
 };
 
 /** Serialises calls so that two requests never start closer than `intervalMs`. */
@@ -144,6 +147,7 @@ export class RealMyDoc implements MyDocApi {
   private now: () => number;
   private limiter: Limiter;
   private cache = new Map<string, { exp: number; value: unknown }>();
+  private store?: SharedCache;
   /**
    * GETs still on their way. Screens of the app ask for the same lists at once (upcoming and past visits, chats),
    * and with one request per 2 s every duplicate costs a whole slot: a later caller joins the request in flight.
@@ -159,6 +163,7 @@ export class RealMyDoc implements MyDocApi {
     this.now = opts.now ?? Date.now;
     const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     this.limiter = new Limiter(opts.minIntervalMs ?? 2100, this.now, sleep);
+    this.store = opts.shared;
   }
 
   private url(path: string, q?: Query): string {
@@ -212,14 +217,45 @@ export class RealMyDoc implements MyDocApi {
       return Promise.resolve(hit.value as T);
     }
     if (running) return running as Promise<T>;
-    return this.start(url, ttl, load);
+    // Only answers that may be shown late are worth sharing: free slots and lookups by phone always ask MyDoc.
+    if (this.store && stale > 0) return this.fromStore(url, ttl, load, stale);
+    return this.start(url, ttl, load, stale);
   }
 
-  private start<T>(url: string, ttl: number, load: () => Promise<T>): Promise<T> {
+  /** Another worker may already have read this: look in the shared store before spending MyDoc's 2 seconds. */
+  private fromStore<T>(url: string, ttl: number, load: () => Promise<T>, stale: number): Promise<T> {
+    const gen = this.generation;
+    const self: { p?: Promise<T> } = {};
+    const p: Promise<T> = (async () => {
+      const row = await this.store!.get(url).catch(() => null);
+      const now = this.now();
+      if (row && gen === this.generation && row.staleUntil > now) {
+        this.cache.set(url, { exp: row.exp, value: row.value });
+        if (row.exp <= now) this.start(url, ttl, load, stale).catch(() => undefined);
+        return row.value as T;
+      }
+      if (this.inflight.get(url) === self.p) this.inflight.delete(url);
+      return this.start(url, ttl, load, stale);
+    })();
+    self.p = p;
+    this.inflight.set(url, p);
+    void p.finally(() => {
+      if (this.inflight.get(url) === p) this.inflight.delete(url);
+    }).catch(() => undefined);
+    return p;
+  }
+
+  private start<T>(url: string, ttl: number, load: () => Promise<T>, stale = 0): Promise<T> {
     const gen = this.generation;
     const p = load()
-      .then((value) => {
-        if (gen === this.generation) this.cache.set(url, { exp: this.now() + ttl * 1000, value });
+      .then(async (value) => {
+        if (gen !== this.generation) return value;
+        const exp = this.now() + ttl * 1000;
+        this.cache.set(url, { exp, value });
+        if (this.store && stale > 0) {
+          // Waited for, so a worker that stops right after answering still leaves the answer behind.
+          await this.store.set(url, this.pathOf(url), value, exp, exp + stale * 1000).catch(() => undefined);
+        }
         return value;
       })
       .finally(() => {
@@ -227,6 +263,10 @@ export class RealMyDoc implements MyDocApi {
       });
     this.inflight.set(url, p);
     return p;
+  }
+
+  private pathOf(url: string): string {
+    return new URL(url).pathname.replace(new URL(this.baseUrl).pathname, '');
   }
 
   /** GET with cache, one retry on network/5xx/429, pagination; 404 on a list means "nothing found". */
@@ -250,7 +290,8 @@ export class RealMyDoc implements MyDocApi {
       }
       return out;
     };
-    const stale = path === '/patients' ? (Object.keys(q).length === 1 && q.id !== undefined ? STALE_PATIENT_BY_ID : 0) : (STALE[path] ?? 0);
+    const byIdOnly = q.id !== undefined && Object.keys(q).every((k) => k === 'id' || k === 'limit');
+    const stale = path === '/patients' ? (byIdOnly ? STALE_PATIENT_BY_ID : 0) : (STALE[path] ?? 0);
     return fresh ? load() : this.shared(this.url(path, q), ttl, load, stale);
   }
 
@@ -286,11 +327,12 @@ export class RealMyDoc implements MyDocApi {
       throw new MyDocError('Нет связи с MyDoc. Запись не изменена — проверьте её в списке и попробуйте снова.', 503);
     }
     if (r.status >= 400 || r.env.IsSuccess === false) this.fail(r.status, r.env);
-    this.invalidate(['/journal', '/bookingavailability', '/bookingservices', '/bookingstaff', '/patients']);
+    await this.invalidate(['/journal', '/bookingavailability', '/bookingservices', '/bookingstaff', '/patients']);
     return r.env.Data as T;
   }
 
-  private invalidate(prefixes: string[]) {
+  /** Forgets these paths here and, before the write returns, in the shared store: no worker shows the old journal. */
+  private async invalidate(prefixes: string[]) {
     this.generation++;
     const base = new URL(this.baseUrl).pathname;
     for (const map of [this.cache, this.inflight] as Map<string, unknown>[]) {
@@ -299,6 +341,7 @@ export class RealMyDoc implements MyDocApi {
         if (prefixes.some((p) => path.startsWith(p))) map.delete(key);
       }
     }
+    if (this.store) await this.store.drop(prefixes).catch(() => undefined);
   }
 
   branches() {
