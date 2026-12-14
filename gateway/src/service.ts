@@ -198,6 +198,16 @@ const SCREENING_SHARES_PER_HOUR = 10;
 const FAMILY_CODE_MS = 30 * 60_000;
 const DICTATION_PER_HOUR = 40;
 
+function summarizeVisitDates(journal: RawJournal[]): { date: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const j of journal) {
+    if (j.rec_status !== 1) continue;
+    const d = tsToLocalDate(j.timefrom);
+    counts.set(d, (counts.get(d) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, count]) => ({ date, count }));
+}
+
 function keptToSeeing(r: ProtocolRow): RawSeeing {
   return {
     id: KEPT_ID_BASE + (r.id ?? 0),
@@ -406,11 +416,19 @@ export class Gateway {
       } else if (s.role === 'doctor') {
         await this.doctorClinics(s);
         for (const id of live) await this.doctorSchedule(s, id, today);
+        // «Пациенты» reads a card per row: 12 rows are half a minute of MyDoc's pace when nothing is read yet.
+        for (const id of live) {
+          await this.doctorDates(s, id);
+          await this.doctorPatients(s, id, { limit: 12, audit: false });
+        }
       } else if (s.role === 'manager') {
         if (part !== 'rest') await this.managerClinics(s);
         for (const id of live) {
           if (part !== 'rest') await this.clinicPulse(s, id, today);
-          if (part !== 'first') await this.clinicWeek(s, id);
+          if (part !== 'first') {
+            await this.clinicWeek(s, id);
+            await this.managerDates(s, id);
+          }
         }
       }
     } catch {
@@ -1940,6 +1958,86 @@ export class Gateway {
     };
   }
 
+  /** Dates where the doctor has active visits, for jumping past empty stretches or straight to history. */
+  async doctorDates(s: Session, clinicId: string, branchId?: number) {
+    const { c, userId } = this.doctorIn(s, clinicId);
+    if (branchId !== undefined && !(await this.doctorBranches(c, userId)).some((b) => b.id === branchId)) {
+      throw new HttpError(403, 'У вас нет доступа к этому филиалу.', 'forbidden');
+    }
+    const journal = (await c.api.journal({ master_id: userId, branch_id: branchId })).filter(
+      (j) => j.master_id === userId && (branchId === undefined || j.branch_id === branchId),
+    );
+    return { dates: summarizeVisitDates(journal) };
+  }
+
+  /**
+   * The doctor's own patients, built from /journal?master_id=userId so real cards open in one tap without typing.
+   * Only patients ever booked to this doctor are included; phone and IIN stay masked just like search results.
+   */
+  async doctorPatients(s: Session, clinicId: string, opts: { branchId?: number; limit?: number; offset?: number; audit?: boolean } = {}) {
+    const { c, userId } = this.doctorIn(s, clinicId);
+    const { branchId } = opts;
+    if (branchId !== undefined && !(await this.doctorBranches(c, userId)).some((b) => b.id === branchId)) {
+      throw new HttpError(403, 'У вас нет доступа к этому филиалу.', 'forbidden');
+    }
+    const limit = Math.min(Math.max(opts.limit ?? 12, 1), 30);
+    const offset = Math.max(opts.offset ?? 0, 0);
+    const journal = (await c.api.journal({ master_id: userId, branch_id: branchId })).filter(
+      (j) => j.master_id === userId && (branchId === undefined || j.branch_id === branchId),
+    );
+    type Group = { id: number; visitCount: number; cancelledCount: number; lastActive: RawJournal | null; lastAny: RawJournal };
+    const byId = new Map<number, Group>();
+    for (const j of journal) {
+      const g = byId.get(j.patient_id) ?? { id: j.patient_id, visitCount: 0, cancelledCount: 0, lastActive: null, lastAny: j };
+      if (j.rec_status === 1) {
+        g.visitCount += 1;
+        if (!g.lastActive || j.timefrom > g.lastActive.timefrom) g.lastActive = j;
+      } else {
+        g.cancelledCount += 1;
+      }
+      if (j.timefrom > g.lastAny.timefrom) g.lastAny = j;
+      byId.set(j.patient_id, g);
+    }
+    const groups = [...byId.values()]
+      .map((g) => {
+        const latest = g.lastActive ?? g.lastAny;
+        return { ...g, latest, lastDate: tsToLocalDate(latest.timefrom), lastTime: tsToLocalTime(latest.timefrom) };
+      })
+      .sort((a, b) => (b.visitCount > 0 ? 1 : 0) - (a.visitCount > 0 ? 1 : 0) || (b.lastDate + b.lastTime).localeCompare(a.lastDate + a.lastTime) || b.id - a.id);
+    const page = groups.slice(offset, offset + limit);
+    const d = await this.dict(c, page.map((g) => g.latest.branch_id));
+    const patients = new Map<number, RawPatient>();
+    for (const g of page) {
+      const [p] = await c.api.patients({ id: g.id });
+      if (p) patients.set(g.id, p);
+    }
+    const today = todayLocal(this.now);
+    // Warm-up reads the list in advance: it is nobody's search and leaves no trace in the audit log.
+    if (opts.audit !== false) await this.audit(s, 'patients_searched', clinicId, null, { kind: 'list', results: page.length });
+    return {
+      patients: page.map((g) => {
+        const p = patients.get(g.id);
+        return {
+          id: g.id,
+          fio: p?.fio ?? `Пациент №${g.id}`,
+          age: p ? ageOn(p.dob, today) : null,
+          phone: p?.phone ? maskPhone(normPhone(p.phone)) : null,
+          iin: p?.iin ? `••••${p.iin.slice(-4)}` : null,
+          visitCount: g.visitCount,
+          cancelledCount: g.cancelledCount,
+          lastDate: g.lastDate,
+          lastTime: g.lastTime,
+          lastBranchName: d.branches.get(g.latest.branch_id)?.name ?? '',
+          lastServices: g.latest.details.filter((x) => x.detail_status !== 0).map((x) => d.services.get(x.service_id)?.name ?? '').filter(Boolean),
+        };
+      }),
+      total: groups.length,
+      offset,
+      truncated: offset + page.length < groups.length,
+      dates: summarizeVisitDates(journal),
+    };
+  }
+
   /** A doctor opens a card only for patients who have (or had) a visit with them in this clinic. */
   /**
    * A doctor looks a patient up by IIN, phone or name. Only the doctor's own patients come back (anyone ever booked
@@ -2114,6 +2212,14 @@ export class Gateway {
       }
     }
     return people;
+  }
+
+  /** Dates with active appointments across the clinic or one branch (no patient data). */
+  async managerDates(s: Session, clinicId: string, branchId?: number) {
+    const c = this.managerIn(s, clinicId);
+    const branches = await this.branchScope(c, branchId);
+    const journal = (await c.api.journal({ branch_id: branchId })).filter((j) => branches.includes(j.branch_id));
+    return { dates: summarizeVisitDates(journal) };
   }
 
   /** One day: load, statuses, expected revenue, free time left and who has it. */

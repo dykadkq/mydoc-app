@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createGateway } from '../src/config.ts';
 import { MemoryStore } from '../src/store.ts';
+import { todayLocal } from '../src/time.ts';
 
 const env = {
   CLINICS: JSON.stringify([{ id: 'samal', name: 'Local', demo: true }, { id: 'connected', name: 'MyDoc', token: 'unit-test' }]),
@@ -147,8 +148,10 @@ test('sign-in warms the first screens, so they ask MyDoc nothing new', async () 
   const MYDOC_LOGINS = JSON.stringify([{ phone, role: 'manager', clinicId: 'connected', id: 81, passwordHash: await hashPassword('warm-unit-test') }]);
   const jobs: Promise<unknown>[] = [];
   const paths: string[] = [];
+  const fixedNow = Date.parse('2026-12-15T10:00:00+05:00');
   const { gateway, ready } = createGateway({ ...env, MYDOC_LOGINS }, {
     liveOnly: true,
+    now: () => fixedNow,
     background: (job) => jobs.push(job),
     fetchImpl: async (url) => {
       const path = new URL(String(url)).pathname.replace(/^\/api/, '');
@@ -179,8 +182,13 @@ test('the app start warms the clinic logins once in 10 minutes, and their screen
   ]);
   const jobs: Promise<unknown>[] = [];
   const paths: string[] = [];
+  const fixedNow = Date.parse('2026-12-15T10:00:00+05:00');
+  const { MemoryAudit } = await import('../src/audit.ts');
+  const audit = new MemoryAudit();
   const { gateway, ready } = createGateway({ ...env, MYDOC_LOGINS }, {
     liveOnly: true,
+    now: () => fixedNow,
+    audit,
     background: (job) => jobs.push(job),
     fetchImpl: async (url) => {
       const u = new URL(String(url));
@@ -197,14 +205,18 @@ test('the app start warms the clinic logins once in 10 minutes, and their screen
   assert.deepEqual(gateway.warmClinics(), { started: true });
   assert.deepEqual(gateway.warmClinics(), { started: false }, 'throttled');
   await Promise.all(jobs);
+  assert.deepEqual(audit.rows.map((r) => r.action), [], 'warming leaves nothing in the audit log');
   const handle = (await import('../src/app.ts')).createHandler(gateway, ready);
   assert.equal((await handle(new Request('http://x/warm', { method: 'POST' }))).status, 200);
   const warmed = paths.length;
   const live = (role: 'patient' | 'doctor' | 'manager', id: number) => ({ v: 1 as const, role, phone: '', name: '', links: { connected: id }, exp: 0 });
   await gateway.patientAppointments(live('patient', 82), 'upcoming');
   await gateway.patientVisits(live('patient', 82));
-  await gateway.doctorSchedule(live('doctor', 83), 'connected', new Date().toISOString().slice(0, 10));
+  await gateway.doctorSchedule(live('doctor', 83), 'connected', todayLocal(fixedNow));
   await gateway.clinicPulse(live('manager', 84), 'connected');
   await gateway.clinicWeek(live('manager', 84), 'connected');
+  await gateway.doctorDates(live('doctor', 83), 'connected');
+  await gateway.doctorPatients(live('doctor', 83), 'connected', { limit: 12 });
+  await gateway.managerDates(live('manager', 84), 'connected');
   assert.deepEqual(paths.slice(warmed), [], 'nothing new to ask');
 });

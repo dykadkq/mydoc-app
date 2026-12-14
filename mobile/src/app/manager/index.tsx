@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
-import type { DayPulse } from '@/api/types';
+import type { ActiveDate, ActiveDatesResponse, DayPulse } from '@/api/types';
 import { tr } from '@/i18n';
-import { addDays, chipDay, duration, longDate, money, plural, shortFio, todayYmd } from '@/lib/format';
+import { chipDay, dayMonth, duration, longDate, money, plural, shortFio, todayYmd } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Card, Chip, DemoBadge, Empty, ProgressBar, Row, Screen, Section, Skeleton, Stat, Txt } from '@/ui/kit';
+import { DateJumpSheet, dateStrip, nearestDates } from '@/ui/date-jump';
+import { Async, Avatar, Button, Card, Chip, DemoBadge, Empty, IconButton, ProgressBar, Row, Screen, Section, Skeleton, Stat, Txt } from '@/ui/kit';
 import { ManagerBar, useManagerClinics } from '@/ui/managerbar';
 import { FadeIn } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
@@ -19,13 +20,41 @@ export default function Pulse() {
   const { api } = useApp();
   const { list, clinic, branchId } = useManagerClinics();
   const [date, setDate] = useState(todayYmd());
-  const days = useMemo(() => Array.from({ length: 14 }, (_, i) => addDays(todayYmd(), i - 6)), []);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [datesCache, setDatesCache] = useState<Record<string, ActiveDate[]>>({});
+  const [datesLoading, setDatesLoading] = useState(false);
+  const days = useMemo(() => dateStrip(date, 6, 14), [date]);
+  const datesKey = `${clinic?.id ?? ''}:${branchId ?? 'all'}`;
+  const activeDates = datesCache[datesKey];
+  const stripOffset = days.includes(todayYmd()) ? 5 * 66 : Math.max(0, (days.indexOf(date) - 2) * 66);
 
   const pulse = useLoad<DayPulse | null>(
     async () => (clinic ? api.get<DayPulse>(`/manager/clinics/${clinic.id}/pulse`, { date, branchId }) : null),
     [clinic?.id, branchId, date],
     { focus: true },
   );
+
+  const dayEmpty = !!pulse.data && (pulse.data.counts.total ?? 0) === 0;
+  useEffect(() => {
+    if (!clinic || datesCache[datesKey] || (!pickerOpen && !dayEmpty)) return;
+    let alive = true;
+    setDatesLoading(true);
+    api
+      .get<ActiveDatesResponse>(`/manager/clinics/${clinic.id}/dates`, { branchId })
+      .then((res) => {
+        if (alive) setDatesCache((prev) => ({ ...prev, [datesKey]: res.dates }));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setDatesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [clinic?.id, branchId, datesKey, pickerOpen, dayEmpty, api]);
+
+  const { prev: prevDay, next: nextDay } = useMemo(() => nearestDates(activeDates, date), [activeDates, date]);
+  const jumpTo = prevDay ?? nextDay;
 
   // MyDoc answers one request at a time, so seven days take a while: start on «Неделя» while the owner reads today.
   const ready = !!pulse.data;
@@ -44,12 +73,15 @@ export default function Pulse() {
       <Txt v="caption">{clinic?.name ?? tr('Загружаем клиники…')}</Txt>
       {list.data ? <ManagerBar clinics={list.data} clinic={clinic} branchId={branchId} /> : null}
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }} contentOffset={{ x: 5 * 66, y: 0 }}>
-        {days.map((d) => {
-          const c = chipDay(d);
-          return <Chip key={d} label={c.top} sub={c.bottom} selected={d === date} onPress={() => setDate(d)} />;
-        })}
-      </ScrollView>
+      <Row gap={8} style={{ marginTop: 14 }}>
+        <IconButton icon="calendar-outline" label={tr('Выбрать дату')} onPress={() => setPickerOpen(true)} />
+        <ScrollView key={days[0]} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1, marginRight: -20 }} contentContainerStyle={{ paddingRight: 20, gap: 8 }} contentOffset={{ x: stripOffset, y: 0 }}>
+          {days.map((d) => {
+            const c = chipDay(d);
+            return <Chip key={d} label={c.top} sub={c.bottom} selected={d === date} onPress={() => setDate(d)} />;
+          })}
+        </ScrollView>
+      </Row>
 
       <Async
         state={pulse}
@@ -135,12 +167,31 @@ export default function Pulse() {
                     ))}
                 </View>
               ) : (
-                <Empty icon="cafe-outline" title={tr('В этот день никто не принимает.')} />
+                <Card>
+                  <Empty
+                    icon="cafe-outline"
+                    title={tr('В этот день никто не принимает.')}
+                    action={
+                      prevDay
+                        ? { title: tr('К последним приёмам ({0})', dayMonth(prevDay.date)), onPress: () => setDate(prevDay.date) }
+                        : jumpTo
+                          ? { title: tr('К ближайшим приёмам ({0})', dayMonth(jumpTo.date)), onPress: () => setDate(jumpTo.date) }
+                          : { title: tr('Выбрать дату'), onPress: () => setPickerOpen(true) }
+                    }
+                  />
+                  {prevDay && nextDay ? (
+                    <Button variant="tint" size="sm" title={tr('Ближайший будущий ({0})', dayMonth(nextDay.date))} onPress={() => setDate(nextDay.date)} style={{ marginTop: 8 }} />
+                  ) : null}
+                  {jumpTo ? (
+                    <Button variant="ghost" size="sm" icon="calendar-outline" title={tr('Выбрать другую дату')} onPress={() => setPickerOpen(true)} style={{ marginTop: 4 }} />
+                  ) : null}
+                </Card>
               )}
             </>
           )
         }
       </Async>
+      <DateJumpSheet visible={pickerOpen} onClose={() => setPickerOpen(false)} date={date} onSelect={setDate} activeDates={activeDates} loading={datesLoading} />
     </Screen>
   );
 }

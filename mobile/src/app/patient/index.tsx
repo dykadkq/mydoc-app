@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { errorText } from '@/api/client';
-import type { Appointment, Branch, ClinicRef, FollowUp, NewsItem, WaitEntry } from '@/api/types';
+import type { Appointment, Branch, ClinicRef, FollowUp, NewsItem, Visit, WaitEntry } from '@/api/types';
 import { tr } from '@/i18n';
 import { daysBetween, firstName, greeting, relativeDay, shortFio, todayYmd } from '@/lib/format';
 import { getBranches, getClinics } from '@/lib/catalog';
@@ -16,13 +16,14 @@ import { ClinicCard } from '@/ui/clinic';
 import { FollowUpCard, WaitCard } from '@/ui/offers';
 import { ScreeningInvites } from '@/ui/screening';
 import { RouteSheet } from '@/ui/route';
+import { VisitRow } from '@/ui/visits';
 import { FadeIn } from '@/ui/motion';
 import { SIGN_IN_HREF, SignInCard, useIsGuest } from '@/ui/signin';
 import { avatarKey, useAvatar } from '@/lib/avatar';
 import { useTheme } from '@/ui/theme';
 
 type Main = { upcoming: Appointment[]; follow: FollowUp[]; waits: WaitEntry[] };
-type Extra = { past: Appointment[]; news: NewsItem[] };
+type Extra = { past: Appointment[]; visits: Visit[]; news: NewsItem[] };
 
 export default function Home() {
   const router = useRouter();
@@ -50,11 +51,12 @@ export default function Home() {
 
   const extra = useLoad<Extra>(
     async () => {
-      const [past, news] = await Promise.all([
+      const [past, visits, news] = await Promise.all([
         api.get<Appointment[]>('/patient/appointments', { scope: 'past' }).catch(() => [] as Appointment[]),
+        api.get<Visit[]>('/patient/visits').catch(() => [] as Visit[]),
         api.get<NewsItem[]>('/patient/news').catch(() => [] as NewsItem[]),
       ]);
-      return { past, news };
+      return { past, visits, news };
     },
     [tick],
     { focus: true },
@@ -75,7 +77,9 @@ export default function Home() {
 
   const name = firstName(session?.name ?? '');
   const toRate = extra.data?.past.find((a) => a.canReview && !a.review && a.status === 'arrived');
-  const visited = (extra.data?.past ?? []).filter((a) => a.status === 'arrived').slice(0, 3);
+  const visited = (extra.data?.past ?? []).filter((a) => a.status !== 'cancelled').slice(0, 4);
+  const conclusions = (extra.data?.visits ?? []).slice(0, 3);
+  const hasHistory = visited.length > 0 || conclusions.length > 0;
   const notices =
     (main.data?.upcoming.filter((a) => daysBetween(todayYmd(), a.date) <= 1).length ?? 0) +
     (main.data?.waits.filter((w) => w.status === 'offered' && w.times.length).length ?? 0) +
@@ -180,11 +184,57 @@ export default function Home() {
                   </FadeIn>
                 ))}
               </View>
+            ) : hasHistory ? (
+              <Card padding={14}>
+                <Row gap={12}>
+                  <Icon name="calendar-outline" size={20} color={t.c.mist} />
+                  <Txt v="caption" style={{ flex: 1 }}>
+                    {tr('Предстоящих записей нет. Ниже — ваши визиты и заключения.')}
+                  </Txt>
+                </Row>
+              </Card>
             ) : (
               <Card>
                 <Empty icon="calendar-outline" title={tr('Предстоящих записей нет')} text={tr('Выберите врача и удобное время: свободные окна видно сразу.')} action={{ title: tr('Записаться'), onPress: () => router.push('/patient/book') }} />
               </Card>
             )}
+
+            {!d.upcoming.length && conclusions.length ? (
+              <>
+                <Section title={tr('Заключения врачей')} action={tr('Медкарта')} onAction={() => router.push('/patient/medcard')} />
+                <View style={{ gap: 10 }}>
+                  {conclusions.map((v) => (
+                    <VisitRow key={`${v.clinicId}:${v.id}`} v={v} owner={session?.name} />
+                  ))}
+                </View>
+              </>
+            ) : null}
+
+            {!d.upcoming.length && visited.length ? (
+              <>
+                <Section title={tr('Прошлые приёмы')} action={tr('Смотреть все')} onAction={() => router.push({ pathname: '/appointments', params: { scope: 'past' } })} />
+                <Card padding={6}>
+                  {visited.map((a, i) => (
+                    <Pressable
+                      key={`${a.clinicId}${a.id}`}
+                      onPress={() => setOpened(a)}
+                      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: t.c.line })}
+                    >
+                      <Avatar name={a.doctorName} photo={a.doctorPhoto} size={42} radius={14} />
+                      <View style={{ flex: 1 }}>
+                        <Txt v="bodyStrong" lines={1}>
+                          {shortFio(a.doctorName)}
+                        </Txt>
+                        <Txt v="small" lines={1}>
+                          {relativeDay(a.date)} · {a.services.map((s) => s.name).join(', ')}
+                        </Txt>
+                      </View>
+                      <Icon name="chevron-forward" size={18} color={t.c.mist} />
+                    </Pressable>
+                  ))}
+                </Card>
+              </>
+            ) : null}
 
             {d.waits
               .filter((w) => !(w.status === 'offered' && w.times.length))
@@ -209,7 +259,18 @@ export default function Home() {
 
       {toRate ? <ReviewPrompt a={toRate} /> : null}
 
-      {visited.length ? (
+      {(main.data?.upcoming.length ?? 0) > 0 && conclusions.length ? (
+        <>
+          <Section title={tr('Заключения врачей')} action={tr('Медкарта')} onAction={() => router.push('/patient/medcard')} />
+          <View style={{ gap: 10 }}>
+            {conclusions.map((v) => (
+              <VisitRow key={`${v.clinicId}:${v.id}`} v={v} owner={session?.name} />
+            ))}
+          </View>
+        </>
+      ) : null}
+
+      {(main.data?.upcoming.length ?? 0) > 0 && visited.length ? (
         <>
           <Section title={tr('Мои приёмы')} action={tr('Смотреть все')} onAction={() => router.push({ pathname: '/appointments', params: { scope: 'past' } })} />
           <Card padding={6}>

@@ -215,6 +215,31 @@ export type DoctorClinic = { id: string; name: string; mode: string; branches: B
 
 export type Schedule = { date: string; workHours: { from: string; to: string }[]; appointments: Appointment[] };
 
+export type ActiveDate = { date: string; count: number };
+export type ActiveDatesResponse = { dates: ActiveDate[] };
+
+export type DoctorPatientItem = {
+  id: number;
+  fio: string;
+  age: number | null;
+  phone: string | null;
+  iin: string | null;
+  visitCount: number;
+  cancelledCount: number;
+  lastDate: string;
+  lastTime: string;
+  lastBranchName: string;
+  lastServices: string[];
+};
+
+export type DoctorPatientsResponse = {
+  patients: DoctorPatientItem[];
+  total: number;
+  offset: number;
+  truncated: boolean;
+  dates: ActiveDate[];
+};
+
 export type PatientInfo = { id: number; fio: string; dob?: string | null; age?: number | null; sex?: string | null; phone?: string | null; iin?: string | null };
 
 export type PatientCard = { patient: PatientInfo; appointments: Appointment[]; visits: Visit[]; labs?: LabOrder[] };

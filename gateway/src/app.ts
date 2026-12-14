@@ -181,6 +181,21 @@ const routes: Route[] = [
   ['GET', /^\/doctor\/clinics$/, async ({ gw, session }) => gw.doctorClinics(await session())],
   ['GET', /^\/doctor\/clinics\/([\w-]+)\/schedule$/, async ({ gw, p, url, session }) =>
     gw.doctorSchedule(await session(), p[0], url.searchParams.get('date') ?? '', int(url.searchParams, 'branchId', false))],
+  ['GET', /^\/doctor\/clinics\/([\w-]+)\/dates$/, async ({ gw, p, url, session }) =>
+    gw.doctorDates(await session(), p[0], int(url.searchParams, 'branchId', false))],
+  ['GET', /^\/doctor\/clinics\/([\w-]+)\/patients$/, async ({ gw, p, url, session }) => {
+    const rawOffset = url.searchParams.get('offset');
+    let offset = 0;
+    if (rawOffset !== null && rawOffset !== '') {
+      offset = Number(rawOffset);
+      if (!Number.isInteger(offset) || offset < 0) throw new HttpError(400, 'Поле «offset» должно быть целым неотрицательным числом.', 'validation');
+    }
+    return gw.doctorPatients(await session(), p[0], {
+      branchId: int(url.searchParams, 'branchId', false),
+      limit: int(url.searchParams, 'limit', false),
+      offset,
+    });
+  }],
   ['GET', /^\/doctor\/clinics\/([\w-]+)\/patients\/search$/, async ({ gw, p, url, session }) =>
     gw.doctorSearch(await session(), p[0], url.searchParams.get('q') ?? '')],
   ['GET', /^\/doctor\/clinics\/([\w-]+)\/patients\/(\d+)$/, async ({ gw, p, session }) => gw.doctorPatient(await session(), p[0], n(p[1]))],
@@ -218,6 +233,8 @@ const routes: Route[] = [
     const q = url.searchParams;
     return gw.clinicPulse(s, p[0], q.get('date') || undefined, int(q, 'branchId', false));
   }],
+  ['GET', /^\/manager\/clinics\/([\w-]+)\/dates$/, async ({ gw, p, url, session }) =>
+    gw.managerDates(await session(), p[0], int(url.searchParams, 'branchId', false))],
   ['GET', /^\/manager\/clinics\/([\w-]+)\/guardians$/, async ({ gw, p, session }) => gw.clinicGuardians(await session(), p[0])],
   ['POST', /^\/manager\/clinics\/([\w-]+)\/guardians\/(\d+)$/, async ({ gw, p, body, session }) => {
     const s = await session();

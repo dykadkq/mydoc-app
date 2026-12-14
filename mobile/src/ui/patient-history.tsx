@@ -17,7 +17,9 @@ type Tab = 'history' | 'labs' | 'protocols';
 const PAGE = 12;
 
 export function PatientHistory({ card }: { card: PatientCard }) {
+  const hasLabs = !!(card.labs && card.labs.length > 0);
   const [tab, setTab] = useState<Tab>('history');
+  const activeTab: Tab = tab === 'labs' && !hasLabs ? 'history' : tab;
   const [limit, setLimit] = useState(PAGE);
   const { upcoming, history } = useMemo(() => historyEvents(card), [card]);
   const [labId, setLabId] = useState<string>();
@@ -28,20 +30,21 @@ export function PatientHistory({ card }: { card: PatientCard }) {
     setShowLab(true);
   };
   const owner = card.patient.fio;
+  const tabs: { key: Tab; label: string }[] = [
+    { key: 'history', label: tr('История') },
+    ...(hasLabs ? [{ key: 'labs' as const, label: tr('Анализы') }] : []),
+    { key: 'protocols', label: tr('Протоколы') },
+  ];
 
   return (
     <>
       <View style={{ marginTop: 16 }}>
-        <Segmented<Tab> value={tab} onChange={setTab} options={[
-          { key: 'history', label: tr('История') },
-          { key: 'labs', label: tr('Анализы') },
-          { key: 'protocols', label: tr('Протоколы') },
-        ]} />
+        <Segmented<Tab> value={activeTab} onChange={setTab} options={tabs} />
       </View>
-      <FadeIn key={tab} lift={5}>
-        {tab === 'labs' ? (
+      <FadeIn key={activeTab} lift={5}>
+        {activeTab === 'labs' ? (
           <LabResults orders={card.labs ?? []} />
-        ) : tab === 'protocols' ? (
+        ) : activeTab === 'protocols' ? (
           <View style={{ marginTop: 14, gap: 10 }}>
             {card.visits.length ? card.visits.map((v) => (
               <VisitRow key={v.id} v={v} owner={owner} />

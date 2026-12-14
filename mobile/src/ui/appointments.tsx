@@ -224,12 +224,20 @@ export function AppointmentSheet({ a, onClose, onChanged }: { a: Appointment | n
           )}
         </>
       ) : (
-        <ListRow
-          icon="chatbubble-ellipses-outline"
-          title={tr('Написать врачу')}
-          subtitle={tr('Вопрос по заключению или лечению')}
-          onPress={() => go({ pathname: '/chat', params: { clinicId: shown.clinicId, doctorId: String(shown.doctorId) } })}
-        />
+        <>
+          <ListRow
+            icon="document-text-outline"
+            title={tr('Заключения и PDF')}
+            subtitle={tr('Открыть протоколы приёмов в медкарте')}
+            onPress={() => go('/patient/medcard')}
+          />
+          <ListRow
+            icon="chatbubble-ellipses-outline"
+            title={tr('Написать врачу')}
+            subtitle={tr('Вопрос по заключению или лечению')}
+            onPress={() => go({ pathname: '/chat', params: { clinicId: shown.clinicId, doctorId: String(shown.doctorId) } })}
+          />
+        </>
       )}
     </Sheet>
   );

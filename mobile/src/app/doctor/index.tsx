@@ -2,17 +2,19 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
-import type { Appointment, DoctorClinic, Schedule } from '@/api/types';
+import type { ActiveDate, ActiveDatesResponse, Appointment, DoctorClinic, Schedule } from '@/api/types';
 import { tr } from '@/i18n';
-import { addDays, chipDay, firstName, greeting, longDate, plural, todayYmd, years } from '@/lib/format';
+import { chipDay, dayMonth, firstName, greeting, longDate, plural, todayYmd, years } from '@/lib/format';
 import { mergeSchedules, overlapText, visitKey, type Overlap } from '@/lib/schedule';
 import { useLoad } from '@/lib/useLoad';
+import { DateJumpSheet, dateStrip, mergeActiveDates, nearestDates } from '@/ui/date-jump';
 import { DoctorQueue } from '@/ui/doctorqueue';
 import { DoctorToday } from '@/ui/doctortoday';
 import { useApp } from '@/state/app';
 import { Async, Avatar, Badge, Button, Card, Chip, DemoBadge, Empty, Icon, IconButton, Row, Screen, Skeleton, statusTone, Txt } from '@/ui/kit';
 import { FadeIn } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
+import { useEffect } from 'react';
 
 /** The doctor's day: work hours and visits, with the patient's age and service. A tap opens the card. */
 export default function DoctorSchedule() {
@@ -22,6 +24,9 @@ export default function DoctorSchedule() {
   const [clinicId, setClinicId] = useState<string | null>(null);
   const [branchId, setBranchId] = useState<number | null>(null);
   const [date, setDate] = useState(todayYmd());
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [datesCache, setDatesCache] = useState<Record<string, ActiveDate[]>>({});
+  const [datesLoading, setDatesLoading] = useState(false);
 
   const clinics = useLoad(() => api.get<DoctorClinic[]>('/doctor/clinics'), []);
   const all = clinics.data ?? [];
@@ -39,7 +44,31 @@ export default function DoctorSchedule() {
   }, [filter, tick, clinics.data], { focus: true });
   const day = schedule.data?.filter === filter ? schedule.data : undefined;
 
-  const days = useMemo(() => Array.from({ length: 17 }, (_, i) => addDays(todayYmd(), i - 3)), []);
+  const days = useMemo(() => dateStrip(date, 3, 17), [date]);
+  const datesKey = JSON.stringify([branchId, selected.map((c) => c.id)]);
+  const activeDates = datesCache[datesKey];
+  const dayEmpty = !!day && day.appointments.length === 0;
+
+  useEffect(() => {
+    if (!clinics.data || !selected.length || datesCache[datesKey] || (!pickerOpen && !dayEmpty)) return;
+    let alive = true;
+    setDatesLoading(true);
+    Promise.all(selected.map((c) => api.get<ActiveDatesResponse>(`/doctor/clinics/${c.id}/dates`, { branchId: combined ? null : branchId })))
+      .then((rows) => {
+        if (alive) setDatesCache((prev) => ({ ...prev, [datesKey]: mergeActiveDates(rows) }));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setDatesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [clinics.data, selected.length, datesKey, pickerOpen, dayEmpty, api, branchId, combined]);
+
+  const { prev: prevDay, next: nextDay } = useMemo(() => nearestDates(activeDates, date), [activeDates, date]);
+  const jumpTo = prevDay ?? nextDay;
+  const stripOffset = days.includes(todayYmd()) ? 3 * 66 : Math.max(0, (days.indexOf(date) - 2) * 66);
 
   return (
     <Screen tabs onRefresh={() => void schedule.refresh()} refreshing={schedule.refreshing}>
@@ -80,12 +109,15 @@ export default function DoctorSchedule() {
         </ScrollView>
       ) : null}
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }} contentOffset={{ x: 3 * 66, y: 0 }}>
-        {days.map((d) => {
-          const c = chipDay(d);
-          return <Chip key={d} label={c.top} sub={c.bottom} selected={d === date} onPress={() => setDate(d)} />;
-        })}
-      </ScrollView>
+      <Row gap={8} style={{ marginTop: 14 }}>
+        <IconButton icon="calendar-outline" label={tr('Выбрать дату')} onPress={() => setPickerOpen(true)} />
+        <ScrollView key={days[0]} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1, marginRight: -20 }} contentContainerStyle={{ paddingRight: 20, gap: 8 }} contentOffset={{ x: stripOffset, y: 0 }}>
+          {days.map((d) => {
+            const c = chipDay(d);
+            return <Chip key={d} label={c.top} sub={c.bottom} selected={d === date} onPress={() => setDate(d)} />;
+          })}
+        </ScrollView>
+      </Row>
 
       <Card tone="primary" style={{ marginTop: 16 }} padding={14}>
         <Row>
@@ -150,11 +182,31 @@ export default function DoctorSchedule() {
                 </Txt>
               </View>
             ) : (
-              <Empty icon="cafe-outline" title={tr('Записей нет')} text={tr('На этот день к вам никто не записан.')} />
+              <Card>
+                <Empty
+                  icon="cafe-outline"
+                  title={tr('Записей нет')}
+                  text={tr('На этот день к вам никто не записан.')}
+                  action={
+                    prevDay
+                      ? { title: tr('К последним приёмам ({0})', dayMonth(prevDay.date)), onPress: () => setDate(prevDay.date) }
+                      : jumpTo
+                        ? { title: tr('К ближайшим приёмам ({0})', dayMonth(jumpTo.date)), onPress: () => setDate(jumpTo.date) }
+                        : { title: tr('Выбрать дату'), onPress: () => setPickerOpen(true) }
+                  }
+                />
+                {prevDay && nextDay ? (
+                  <Button variant="tint" size="sm" title={tr('Ближайший будущий ({0})', dayMonth(nextDay.date))} onPress={() => setDate(nextDay.date)} style={{ marginTop: 8 }} />
+                ) : null}
+                {jumpTo ? (
+                  <Button variant="ghost" size="sm" icon="calendar-outline" title={tr('Выбрать другую дату')} onPress={() => setPickerOpen(true)} style={{ marginTop: 4 }} />
+                ) : null}
+              </Card>
             )
           }
         </Async>
       </View>
+      <DateJumpSheet visible={pickerOpen} onClose={() => setPickerOpen(false)} date={date} onSelect={setDate} activeDates={activeDates} loading={datesLoading} />
     </Screen>
   );
 }
