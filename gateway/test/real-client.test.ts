@@ -276,3 +276,36 @@ test('booking source: app or online first, then «Интернет», then the f
   assert.equal(pickSource([{ id: 9, name: 'Пешеход' }]), 9);
   assert.equal(pickSource([]), undefined);
 });
+
+test('an expired answer comes back at once and a fresh read starts behind it', async () => {
+  let name = 'Старое имя';
+  const { api, calls, tick } = fake(() => ok([{ id: 3, fullname: name }]));
+  assert.equal((await api.users({ branch_id: 1 }))[0].fullname, 'Старое имя');
+  name = 'Новое имя';
+  tick(1801 * 1000); // past the 30-minute TTL of /users
+  assert.equal((await api.users({ branch_id: 1 }))[0].fullname, 'Старое имя', 'no wait for MyDoc');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.length, 2, 'the refresh went out in the background');
+  assert.equal((await api.users({ branch_id: 1 }))[0].fullname, 'Новое имя');
+});
+
+test('free slots and patient lookups by phone always wait for MyDoc', async () => {
+  const { api, calls, tick } = fake(() => ok([]));
+  await api.availability({ branch_id: 1, service_ids: '2', staff_id: 3 });
+  await api.patients({ phone: '77000000001' });
+  tick(3600 * 1000);
+  await api.availability({ branch_id: 1, service_ids: '2', staff_id: 3 });
+  await api.patients({ phone: '77000000001' });
+  assert.equal(calls.length, 4);
+});
+
+test('after a booking the old journal is not shown, even though it is within its stale window', async () => {
+  let rows: unknown[] = [];
+  const { api, calls, tick } = fake((c) => (c.method === 'POST' ? ok({ id: 5, patient_id: 1 }) : ok(rows)));
+  assert.deepEqual(await api.journal({ patient_id: 1 }), []);
+  tick(60 * 1000);
+  await api.createAppointment({ branch_id: 1, master_id: 2, service_ids: '3', day: '2026-12-10', time_from: '10:00', country_id: 1, source: 21, cl_id: 1 });
+  rows = [{ id: 5, patient_id: 1, day: 0, timefrom: 0, timeto: 0, master_id: 2, status: 1, rec_status: 1, branch_id: 1, details: [] }];
+  assert.equal((await api.journal({ patient_id: 1 })).length, 1);
+  assert.equal(calls.filter((c) => c.url.includes('/journal')).length, 2);
+});

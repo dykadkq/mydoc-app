@@ -14,7 +14,8 @@ export function useManagerClinics() {
   const list = useLoad(() => api.get<ManagerClinic[]>('/manager/clinics'), []);
   const place = useManagerPlace();
   useEffect(() => {
-    if (!place.clinicId && list.data?.length) setManagerPlace(list.data[0].id, null);
+    // The choice outlives a sign-out: another owner's clinic is not in this list, so start from the first one.
+    if (list.data?.length && !list.data.some((c) => c.id === place.clinicId)) setManagerPlace(list.data[0].id, null);
   }, [list.data, place.clinicId]);
   const clinic = list.data?.find((c) => c.id === place.clinicId) ?? null;
   return { list, clinic, branchId: place.branchId };

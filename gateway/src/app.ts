@@ -24,6 +24,8 @@ async function outageStaff(ctx: Ctx) {
 const routes: Route[] = [
   ['GET', /^\/health$/, async () => ({ ok: true })],
   ['GET', /^\/meta$/, async ({ gw }) => gw.meta()],
+  // The app starts: read the clinic's data before anyone signs in (throttled, answers nothing private).
+  ['POST', /^\/warm$/, async ({ gw }) => gw.warmClinics()],
 
   ['GET', /^\/patient\/clinics\/([\w-]+)\/queue\/(\d+)$/, async ({ gw, p, session }) =>
     gw.patientQueue(await session(), p[0], n(p[1]))],

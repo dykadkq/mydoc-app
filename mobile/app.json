@@ -2,7 +2,7 @@
   "expo": {
     "name": "MyDoc",
     "slug": "mydoc",
-    "version": "1.5.1",
+    "version": "1.5.2",
     "scheme": "mydoc",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "kz.hackathon.mydoc",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#6B5FD3"

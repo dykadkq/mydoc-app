@@ -9,6 +9,9 @@ import { setLang, type Lang } from '@/i18n';
 import { setCalmMotion } from '@/ui/motion';
 import { makeTheme, ThemeContext } from '@/ui/theme';
 
+/** One warm-up request per app start (the gateway throttles it as well). */
+let warmAsked = false;
+
 export type ThemeChoice = 'system' | 'light' | 'dark';
 export type TextSize = 'normal' | 'large' | 'xl';
 export type Prefs = {
@@ -234,6 +237,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadMeta = useCallback(async () => {
+    // MyDoc answers one request in 2 s: let the gateway read the clinic while the person is still on the first screen.
+    if (!warmAsked) {
+      warmAsked = true;
+      api.post('/warm').catch(() => undefined);
+    }
     try {
       const m = await api.get<Meta>('/meta');
       setMeta(m);

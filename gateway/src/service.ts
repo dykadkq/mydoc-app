@@ -110,6 +110,8 @@ export type Deps = {
   cancelMinHours: number;
   sessionTtlSec: number;
   demoAccounts: { role: Role; phone: string; password: string; label: string; email?: string | null }[];
+  /** Keeps work going after the answer is sent (EdgeRuntime.waitUntil in the cloud). Absent: nothing is warmed. */
+  background?: (job: Promise<unknown>) => void;
 };
 
 const STATUS: Record<number, [string, string]> = {
@@ -380,6 +382,7 @@ export class Gateway {
     const exp = Math.floor(this.now / 1000) + this.deps.sessionTtlSec;
     const session: Session = { v: 1, role, phone, name, links, ...(kids ? { kids } : {}), ...(staffRole ? { staffRole } : {}), exp };
     if (how) await this.audit({ role, phone, name }, 'login', null, null, { method: how });
+    if (how && this.deps.background) this.deps.background(this.warm(session));
     return {
       token: await signToken(session, this.deps.secret),
       expiresAt: new Date(exp * 1000).toISOString(),
@@ -387,6 +390,56 @@ export class Gateway {
       name,
       clinics: Object.keys(links).map((id) => ({ id, name: this.clinic(id).name })),
     };
+  }
+
+  /**
+   * Right after sign-in, read what the first screens will ask for. MyDoc takes one request in 2 s, so the screen that
+   * opens next joins reads already under way instead of starting from nothing. Reads only: no audit, no writes.
+   */
+  private async warm(s: Session, part: 'first' | 'rest' | 'all' = 'all') {
+    const today = todayLocal(this.now);
+    const live = Object.keys(s.links).filter((id) => this.deps.clinics.find((c) => c.id === id)?.api.mode === 'live');
+    try {
+      if (s.role === 'patient') {
+        await this.patientAppointments(s, 'upcoming');
+        await this.patientVisits(s);
+      } else if (s.role === 'doctor') {
+        await this.doctorClinics(s);
+        for (const id of live) await this.doctorSchedule(s, id, today);
+      } else if (s.role === 'manager') {
+        if (part !== 'rest') await this.managerClinics(s);
+        for (const id of live) {
+          if (part !== 'rest') await this.clinicPulse(s, id, today);
+          if (part !== 'first') await this.clinicWeek(s, id);
+        }
+      }
+    } catch {
+      // The screen loads by itself if warming failed.
+    }
+  }
+
+  private lastClinicWarm = -Infinity;
+
+  /**
+   * The app calls this when it starts, before anyone signs in: the gateway reads what the clinic's own logins
+   * (MYDOC_LOGINS) open first. Shared answers (branches, staff, the day's journal) serve everyone else too.
+   * At most once in 10 minutes: answers stay usable after that and refresh as they are read.
+   */
+  warmClinics() {
+    if (!this.deps.background || !this.deps.bindings?.size || this.now - this.lastClinicWarm < 10 * 60_000) return { started: false };
+    this.lastClinicWarm = this.now;
+    const sessions = [...this.deps.bindings].map(([key, b]) => {
+      const [role, phone] = key.split(':') as [Role, string];
+      return { v: 1, role, phone, name: '', links: { [b.clinicId]: b.id }, exp: 0 } as Session;
+    });
+    const of = (role: Role) => sessions.filter((s) => s.role === role);
+    this.deps.background((async () => {
+      for (const s of of('manager')) await this.warm(s, 'first');
+      for (const s of of('doctor')) await this.warm(s);
+      for (const s of of('patient')) await this.warm(s);
+      for (const s of of('manager')) await this.warm(s, 'rest');
+    })());
+    return { started: true };
   }
 
   /**

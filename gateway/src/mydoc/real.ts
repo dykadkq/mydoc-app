@@ -9,6 +9,7 @@
  *   so a network glitch cannot create a second appointment.
  */
 
+import { todayLocal } from '../time.ts';
 import { tidy } from './tidy.ts';
 import type {
   CreateAppointmentBody,
@@ -94,6 +95,29 @@ const TTL: Record<string, number> = {
 
 const MAX_PAGES = 4;
 
+/**
+ * How long past its TTL an answer is still shown while the fresh one loads in the background (seconds). MyDoc takes one
+ * request in 2 s, so waiting for every expired answer made each screen slow. Absent paths always wait: free slots and
+ * patient lookups by phone, IIN or name. Bookings, moves and access checks read with `fresh` and never see these.
+ */
+const STALE: Record<string, number> = {
+  '/branches': 43200,
+  '/users': 43200,
+  '/services': 43200,
+  '/bookingservices': 43200,
+  '/bookingstaff': 43200,
+  '/countries': 86400,
+  '/patientsources': 86400,
+  '/worktime': 21600,
+  '/journal': 7200,
+  '/patientseeing': 7200,
+};
+/** A card read by its number, for the name and age on a schedule. */
+const STALE_PATIENT_BY_ID = 21600;
+
+/** A finished day's journal changes rarely, and our own writes clear the cache anyway: the owner's week is 7 such reads. */
+const PAST_JOURNAL_TTL = 600;
+
 /** MyDoc's answer to a path it does not have, sent with HTTP 200: "Ресурс [/api/patient-seeing] не найден." */
 const NO_ROUTE = /^Ресурс \[[^\]]*\] не найден/;
 
@@ -173,12 +197,25 @@ export class RealMyDoc implements MyDocApi {
     throw new MyDocError(msg, status >= 400 ? status : 409);
   }
 
-  /** A cached answer, the request already in flight for this URL, or a new one whose answer is cached for `ttl` seconds. */
-  private shared<T>(url: string, ttl: number, load: () => Promise<T>): Promise<T> {
+  /**
+   * A cached answer, the request already in flight for this URL, or a new one whose answer is cached for `ttl` seconds.
+   * An answer up to `stale` seconds past its TTL comes back at once, and a fresh read starts behind it.
+   */
+  private shared<T>(url: string, ttl: number, load: () => Promise<T>, stale = 0): Promise<T> {
     const hit = this.cache.get(url);
-    if (hit && hit.exp > this.now()) return Promise.resolve(hit.value as T);
+    const now = this.now();
+    if (hit && hit.exp > now) return Promise.resolve(hit.value as T);
     const running = this.inflight.get(url);
+    if (hit && hit.exp + stale * 1000 > now) {
+      // A failed refresh keeps the old answer; the next caller tries again.
+      if (!running) this.start(url, ttl, load).catch(() => undefined);
+      return Promise.resolve(hit.value as T);
+    }
     if (running) return running as Promise<T>;
+    return this.start(url, ttl, load);
+  }
+
+  private start<T>(url: string, ttl: number, load: () => Promise<T>): Promise<T> {
     const gen = this.generation;
     const p = load()
       .then((value) => {
@@ -193,7 +230,7 @@ export class RealMyDoc implements MyDocApi {
   }
 
   /** GET with cache, one retry on network/5xx/429, pagination; 404 on a list means "nothing found". */
-  private list<T>(path: string, q: Query = {}, fresh = false): Promise<T[]> {
+  private list<T>(path: string, q: Query = {}, fresh = false, ttl = TTL[path] ?? 30): Promise<T[]> {
     const load = async () => {
       const out: T[] = [];
       let query: Query = { ...q };
@@ -213,7 +250,8 @@ export class RealMyDoc implements MyDocApi {
       }
       return out;
     };
-    return fresh ? load() : this.shared(this.url(path, q), TTL[path] ?? 30, load);
+    const stale = path === '/patients' ? (Object.keys(q).length === 1 && q.id !== undefined ? STALE_PATIENT_BY_ID : 0) : (STALE[path] ?? 0);
+    return fresh ? load() : this.shared(this.url(path, q), ttl, load, stale);
   }
 
   private one<T>(path: string, q: Query, fresh = false): Promise<T> {
@@ -223,7 +261,7 @@ export class RealMyDoc implements MyDocApi {
       if (status >= 400 || env.IsSuccess === false) this.fail(status, env);
       return env.Data as T;
     };
-    return fresh ? load() : this.shared(url, TTL[path] ?? 30, load);
+    return fresh ? load() : this.shared(url, TTL[path] ?? 30, load, STALE[path] ?? 0);
   }
 
   private async getWithRetry(url: string): Promise<{ status: number; env: Envelope }> {
@@ -291,7 +329,8 @@ export class RealMyDoc implements MyDocApi {
     return this.write<RawMovedAppointment>('PATCH', `/appointments/${id}`, body);
   }
   async journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }, fresh = false) {
-    const rows = await this.list<RawJournal>('/journal', { ...q, limit: 100 }, fresh);
+    const past = q.day !== undefined && q.day < todayLocal(this.now());
+    const rows = await this.list<RawJournal>('/journal', { ...q, limit: 100 }, fresh, past ? PAST_JOURNAL_TTL : TTL['/journal']);
     return rows.map((j) => withAbsoluteTimes(j, j.day, ['timefrom', 'timeto']));
   }
   async patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }) {

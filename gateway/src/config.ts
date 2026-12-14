@@ -159,6 +159,8 @@ export type GatewayOptions = {
   family?: FamilyStore;
   screening?: ScreeningStore;
   sender?: MessageSender;
+  /** Runs warm-up reads after the answer is sent. Only the cloud entry sets it. */
+  background?: (job: Promise<unknown>) => void;
 };
 
 export function createGateway(env: Env, opts: GatewayOptions = {}) {
@@ -279,6 +281,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     secret: opts.liveOnly ? `live-only:v1:${secret}` : secret,
     liveLogins: opts.liveOnly ? new Set(extra.map((a) => `${a.role}:${a.phone}`)) : undefined,
     bindings,
+    background: opts.background,
     demo,
     now,
     cancelMinHours: Number(env.CANCEL_MIN_HOURS ?? 2),

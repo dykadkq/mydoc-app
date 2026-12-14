@@ -6,7 +6,7 @@ import { tr } from '@/i18n';
 import { dayMonth, money, plural, shortFio, weekdayShort } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useApp } from '@/state/app';
-import { Async, Avatar, Card, Icon, Row, Screen, Section, Skeleton, Stat, Txt } from '@/ui/kit';
+import { Async, Avatar, Card, Icon, Loading, Row, Screen, Section, Stat, Txt } from '@/ui/kit';
 import { ManagerBar, useManagerClinics } from '@/ui/managerbar';
 import { useMotionTarget } from '@/ui/motion';
 import { useTheme } from '@/ui/theme';
@@ -27,9 +27,9 @@ export default function Week() {
       </Txt>
       <Txt v="caption">{clinic?.name ?? ''}</Txt>
       {list.data ? <ManagerBar clinics={list.data} clinic={clinic} branchId={branchId} /> : null}
-      <Async state={week} skeleton={<Skeleton height={220} radius={22} style={{ marginTop: 16 }} />}>
+      <Async state={week} skeleton={<WeekLoading />}>
         {(w) => {
-          if (!w) return null;
+          if (!w) return <WeekLoading />;
           const max = Math.max(1, ...w.days.map((d) => d.visits));
           return (
             <>
@@ -129,6 +129,15 @@ export default function Week() {
         }}
       </Async>
     </Screen>
+  );
+}
+
+/** Seven days are seven questions to MyDoc, asked one at a time: say so instead of an empty screen. */
+function WeekLoading() {
+  return (
+    <Card style={{ marginTop: 16 }}>
+      <Loading label={tr('Собираем приёмы за 7 дней из MyDoc…')} />
+    </Card>
   );
 }
 

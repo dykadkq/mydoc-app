@@ -140,3 +140,71 @@ test('a manager login is bound to a real MyDoc staff record and takes its name f
   await assert.rejects(gateway.login(phone, 'manager-unit-test', 'manager'), { code: 'binding_mismatch' });
   await assert.rejects(gateway.managerLogin(phone, 'manager-unit-test'), { code: 'binding_mismatch' });
 });
+
+test('sign-in warms the first screens, so they ask MyDoc nothing new', async () => {
+  const { hashPassword } = await import('../src/crypto.ts');
+  const phone = '77000000081';
+  const MYDOC_LOGINS = JSON.stringify([{ phone, role: 'manager', clinicId: 'connected', id: 81, passwordHash: await hashPassword('warm-unit-test') }]);
+  const jobs: Promise<unknown>[] = [];
+  const paths: string[] = [];
+  const { gateway, ready } = createGateway({ ...env, MYDOC_LOGINS }, {
+    liveOnly: true,
+    background: (job) => jobs.push(job),
+    fetchImpl: async (url) => {
+      const path = new URL(String(url)).pathname.replace(/^\/api/, '');
+      paths.push(path);
+      const data = path === '/users' ? [{ id: 81, username: phone, fullname: 'Администратор' }] : path === '/branches' ? [{ id: 1, name: 'A' }] : [];
+      return Response.json({ IsSuccess: true, Data: data });
+    },
+  });
+  await ready();
+  const s = await gateway.authenticate((await gateway.login(phone, 'warm-unit-test', 'manager')).token);
+  assert.equal(jobs.length, 1);
+  await Promise.all(jobs);
+  const warmed = paths.length;
+  assert.ok(paths.includes('/journal') && paths.includes('/worktime'), 'pulse and week were read');
+  await gateway.managerClinics(s);
+  await gateway.clinicPulse(s, 'connected');
+  await gateway.clinicWeek(s, 'connected');
+  assert.equal(paths.length, warmed, 'nothing new to ask');
+});
+
+test('the app start warms the clinic logins once in 10 minutes, and their screens then ask MyDoc nothing', async () => {
+  const { hashPassword } = await import('../src/crypto.ts');
+  const passwordHash = await hashPassword('warm-unit-test');
+  const MYDOC_LOGINS = JSON.stringify([
+    { phone: '77000000082', role: 'patient', clinicId: 'connected', id: 82, passwordHash },
+    { phone: '77000000083', role: 'doctor', clinicId: 'connected', id: 83, passwordHash },
+    { phone: '77000000084', role: 'manager', clinicId: 'connected', id: 84, passwordHash },
+  ]);
+  const jobs: Promise<unknown>[] = [];
+  const paths: string[] = [];
+  const { gateway, ready } = createGateway({ ...env, MYDOC_LOGINS }, {
+    liveOnly: true,
+    background: (job) => jobs.push(job),
+    fetchImpl: async (url) => {
+      const u = new URL(String(url));
+      const path = u.pathname.replace(/^\/api/, '');
+      paths.push(path + u.search);
+      const id = Number(u.searchParams.get('id'));
+      const data = path === '/branches' ? [{ id: 1, name: 'A' }]
+        : path === '/users' ? [{ id, username: `770000000${id}`, fullname: 'Сотрудник' }]
+        : path === '/patients' ? [{ id: 82, phone: '77000000082', fio: 'Пациент' }] : [];
+      return Response.json({ IsSuccess: true, Data: data });
+    },
+  });
+  await ready();
+  assert.deepEqual(gateway.warmClinics(), { started: true });
+  assert.deepEqual(gateway.warmClinics(), { started: false }, 'throttled');
+  await Promise.all(jobs);
+  const handle = (await import('../src/app.ts')).createHandler(gateway, ready);
+  assert.equal((await handle(new Request('http://x/warm', { method: 'POST' }))).status, 200);
+  const warmed = paths.length;
+  const live = (role: 'patient' | 'doctor' | 'manager', id: number) => ({ v: 1 as const, role, phone: '', name: '', links: { connected: id }, exp: 0 });
+  await gateway.patientAppointments(live('patient', 82), 'upcoming');
+  await gateway.patientVisits(live('patient', 82));
+  await gateway.doctorSchedule(live('doctor', 83), 'connected', new Date().toISOString().slice(0, 10));
+  await gateway.clinicPulse(live('manager', 84), 'connected');
+  await gateway.clinicWeek(live('manager', 84), 'connected');
+  assert.deepEqual(paths.slice(warmed), [], 'nothing new to ask');
+});

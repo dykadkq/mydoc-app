@@ -16,7 +16,10 @@ const deno = (globalThis as unknown as { Deno: DenoLike }).Deno;
 let handler: (req: Request) => Promise<Response>;
 try {
   // The shared app must never fall back to the local rehearsal, even with a stale DEMO_MODE secret.
-  const { gateway, ready } = createGateway(deno.env.toObject(), { liveOnly: true });
+  // Warm-up after sign-in keeps reading MyDoc after the answer is sent; EdgeRuntime keeps the worker alive for it.
+  const runtime = (globalThis as unknown as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  const background = (job: Promise<unknown>) => (runtime ? runtime.waitUntil(job) : void job);
+  const { gateway, ready } = createGateway(deno.env.toObject(), { liveOnly: true, background });
   handler = createHandler(gateway, ready);
 } catch (e) {
   // A broken configuration (for example malformed CLINICS) answers with a clear error instead of crashing every request.

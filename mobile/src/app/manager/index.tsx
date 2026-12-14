@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
 import type { DayPulse } from '@/api/types';
@@ -26,6 +26,12 @@ export default function Pulse() {
     [clinic?.id, branchId, date],
     { focus: true },
   );
+
+  // MyDoc answers one request at a time, so seven days take a while: start on «Неделя» while the owner reads today.
+  const ready = !!pulse.data;
+  useEffect(() => {
+    if (ready && clinic) api.get(`/manager/clinics/${clinic.id}/week`, { branchId }).catch(() => undefined);
+  }, [ready, clinic?.id, branchId, api]);
 
   return (
     <Screen tabs onRefresh={() => void pulse.refresh()} refreshing={pulse.refreshing}>
