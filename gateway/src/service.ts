@@ -103,6 +103,7 @@ export type Deps = {
   secret: string;
   /** Only explicitly configured private logins can reuse passwords in the public deployment. */
   liveLogins?: Set<string>;
+  bindings?: Map<string, { clinicId: string; id: number }>;
   demo: boolean;
   now: () => number;
   /** Patients may cancel or move a visit until this many hours before it. */
@@ -591,6 +592,11 @@ export class Gateway {
       await this.registerFail(key);
       throw new HttpError(401, 'Неверный номер или пароль.', 'bad_credentials');
     }
+    const bound = this.deps.bindings?.get(`patient:${phone}`);
+    if (bound) {
+      await this.clearFails(key);
+      return this.patientSession(phone, 'password');
+    }
     const family = await this.findFamily(phone);
     if (!family.self.size) throw new HttpError(403, 'Карточка пациента с этим номером не найдена ни в одной клинике.', 'no_card');
     await this.clearFails(key);
@@ -643,7 +649,7 @@ export class Gateway {
     }
     if (!Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
     await this.clearFails(key);
-    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links, 'password');
+    return this.staffSession(acc, 'password');
   }
 
   async requestDoctorCode(rawPhone: unknown) {
@@ -666,7 +672,7 @@ export class Gateway {
     await this.checkCode(phone, rawCode);
     const acc = await this.staffAccount(phone, 'doctor');
     if (!acc || !Object.keys(acc.links).length) throw new HttpError(403, 'У врача нет доступа ни к одной клинике.', 'no_access');
-    return this.issue('doctor', phone, acc.display_name ?? 'Врач', acc.links, 'code');
+    return this.staffSession(acc, 'code');
   }
 
   // ============ auth: one sign-in for everyone ============
@@ -701,12 +707,33 @@ export class Gateway {
       .sort((a, b) => rank(a.role) - rank(b.role));
   }
 
-  private staffSession(a: Account, how: 'password' | 'code' | 'switch') {
+  private bindingError() {
+    return new HttpError(403, 'Клиника не подтвердила привязку аккаунта. Обратитесь в регистратуру.', 'binding_mismatch');
+  }
+
+  private async staffSession(a: Account, how: 'password' | 'code' | 'switch') {
     if (!Object.keys(a.links).length) throw new HttpError(403, 'Нет доступа ни к одной клинике.', 'no_access');
+    const bound = this.deps.bindings?.get(`${a.role}:${a.phone}`);
+    if (bound) {
+      const { clinicId, id } = bound;
+      if (a.role !== 'doctor' || a.links[clinicId] !== id) throw this.bindingError();
+      const users = await this.clinic(clinicId).api.users({ id });
+      const user = users.find(u => u.id === id && normPhone(u.username) === a.phone);
+      if (!user) throw this.bindingError();
+      return this.issue('doctor', a.phone, user.fullname, { [clinicId]: id }, how);
+    }
     return this.issue(a.role, a.phone, a.display_name ?? (a.role === 'manager' ? 'Руководитель' : 'Врач'), a.links, how);
   }
 
   private async patientSession(phone: string, how: 'password' | 'code' | 'switch', staffRole?: 'doctor' | 'manager') {
+    const bound = this.deps.bindings?.get(`patient:${phone}`);
+    if (bound) {
+      const { clinicId, id } = bound;
+      const patients = await this.clinic(clinicId).api.patients({ id }, true);
+      const own = patients.find(p => p.id === id && normPhone(p.phone) === phone);
+      if (!own) throw this.bindingError();
+      return this.issue('patient', phone, own.fio, { [clinicId]: id }, how, {}, staffRole);
+    }
     const family = await this.findFamily(phone);
     if (!family.self.size) {
       // Registered in the app but not yet seen by a clinic: the first booking opens the card.

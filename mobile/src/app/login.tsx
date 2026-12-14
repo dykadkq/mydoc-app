@@ -21,14 +21,12 @@ export default function Login() {
   const toast = useToast();
   const { api, signIn, meta, loadMeta, hasPin, setPinPrompt } = useApp();
   // `as`: the way in the person chose: «Войти в кабинет» (patient), «Войти как врач», «Войти как руководитель».
-  // Each opens on the WhatsApp code; a password stays one tap away for those who have one.
   const params = useLocalSearchParams<{ via?: string; as?: string }>();
   const as = params.as === 'patient' || params.as === 'doctor' || params.as === 'manager' ? params.as : undefined;
   const staffEntry = as === 'doctor' || as === 'manager';
-  // Patients have no password to type: only the WhatsApp code. Passwords stay for staff and the quick test logins.
   const patientEntry = as === 'patient';
   const [email, setEmail] = useState(false);
-  const [byCode, setByCode] = useState(params.via === 'code' || !!as);
+  const [byCode, setByCode] = useState(params.via === 'code' || (as === 'manager' && params.via !== 'password'));
   const [codeSent, setCodeSent] = useState(false);
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -80,6 +78,7 @@ export default function Login() {
   };
 
   const submit = () => {
+    if (busy) return;
     const p = problem();
     if (p) return setError(p);
     if (byCode && !codeSent) {
@@ -109,7 +108,7 @@ export default function Login() {
 
   /** Staff demo logins fill the e-mail, patients the phone: both ways get shown. */
   const fillDemo = (a: DemoAccount) => {
-    // «Вход в кабинет» has no password field: a test patient goes straight in.
+    // Local rehearsal accounts only.
     if (patientEntry) {
       void run(async () => finish(await api.post<SessionDto>('/auth/login', { login: a.phone, password: a.password, as }), true));
       return;
@@ -124,12 +123,11 @@ export default function Login() {
 
   const demo = (meta?.demo ? meta.demoAccounts : []).filter((a) => !as || a.role === as);
   const title = as === 'patient' ? tr('Вход в кабинет') : as === 'doctor' ? tr('Вход для врача') : as === 'manager' ? tr('Вход для руководителя') : tr('Вход');
-  const lead =
-    as === 'patient'
-      ? tr('По номеру телефона и коду из WhatsApp. Если номера ещё нет в приложении, сразу после кода предложим зарегистрироваться.')
-      : staffEntry
-        ? tr('Номер телефона, который указан в клинике. Код придёт в WhatsApp.')
-        : tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте. Нет аккаунта? Войдите по коду из WhatsApp, и регистрация займёт минуту.');
+  const lead = patientEntry
+    ? tr('Введите номер телефона и пароль от приложения. Если пароля нет, выберите вход по коду WhatsApp.')
+    : staffEntry
+      ? tr('Укажите телефон или почту, привязанные к вашему профилю в клинике.')
+      : tr('Для пациентов, врачей и руководителей клиник. Выбирать роль не нужно: приложение узнает вас по номеру или почте. Нет аккаунта? Войдите по коду из WhatsApp, и регистрация займёт минуту.');
 
   return (
     <Screen back keyboard>
@@ -142,23 +140,23 @@ export default function Login() {
       </Txt>
       <Gap h={22} />
 
-      {patientEntry ? null : (
-        <>
-          <Segmented
-            options={[
-              { key: 'code', label: tr('Код в WhatsApp') },
-              { key: 'password', label: tr('Пароль') },
-            ]}
-            value={byCode ? 'code' : 'password'}
-            onChange={(k) => {
-              setByCode(k === 'code');
-              setCodeSent(false);
-              setError(null);
-            }}
-          />
-          <Gap h={16} />
-        </>
-      )}
+      <Segmented
+        options={[
+          { key: 'password', label: tr('Пароль') },
+          { key: 'code', label: tr('Код в WhatsApp') },
+        ]}
+        value={byCode ? 'code' : 'password'}
+        onChange={(k) => {
+          if (busy || byCode === (k === 'code')) return;
+          setByCode(k === 'code');
+          setCodeSent(false);
+          setCode('');
+          setPassword('');
+          setShowPassword(false);
+          setError(null);
+        }}
+      />
+      <Gap h={16} />
 
       <Field
         key={email ? 'email' : 'phone'}
@@ -166,6 +164,8 @@ export default function Login() {
         value={login}
         onChangeText={(v) => {
           setLogin(v);
+          setCode('');
+          setError(null);
           setCodeSent(false);
         }}
         placeholder={email ? 'name@clinic.kz' : '+7 700 000 00 00'}
@@ -197,7 +197,8 @@ export default function Login() {
       {byCode ? (
         codeSent ? (
           <Field
-            label={tr('Код из WhatsApp')}
+            key="otp"
+          label={tr('Код из WhatsApp')}
             value={code}
             onChangeText={setCode}
             placeholder="000000"
@@ -220,7 +221,9 @@ export default function Login() {
         )
       ) : (
         <Field
+          key="password"
           label={tr('Пароль')}
+          autoCorrect={false}
           value={password}
           onChangeText={setPassword}
           secureTextEntry={!showPassword}

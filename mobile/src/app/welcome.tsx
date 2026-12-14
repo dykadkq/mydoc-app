@@ -97,7 +97,7 @@ export default function Welcome() {
           </FadeIn>
           <FadeIn delay={140}>
             <Txt v="caption" center>
-              {tr('По номеру телефона, код придёт в WhatsApp. Номер новый? Сразу после кода предложим зарегистрироваться.')}
+              {tr('По номеру телефона и паролю или по коду из WhatsApp.')}
             </Txt>
           </FadeIn>
           {/* The two quieter ways in sit together as one group, not spread out like the main button. */}
@@ -127,7 +127,7 @@ export default function Welcome() {
 
       <Sheet visible={staff} onClose={() => setStaff(false)} title={tr('Для сотрудников клиники')}>
         <Txt v="caption" style={{ marginBottom: 14 }}>
-          {tr('Вход по номеру телефона, который указан в клинике. Код придёт в WhatsApp.')}
+          {tr('Войдите по паролю или запросите код в WhatsApp.')}
         </Txt>
         <View style={{ gap: 10 }}>
           {STAFF.map((r, i) => (

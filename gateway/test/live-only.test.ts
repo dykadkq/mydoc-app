@@ -65,3 +65,55 @@ test('an ambiguous adult match never selects the first record and live cards hav
   assert.deepEqual(await gateway.patientLabs(s), []);
   await assert.rejects(gateway.switchToPatient({ ...s, role: 'doctor' }), { code: 'ambiguous_card' });
 });
+
+test('ordinary password login checks both role and clinic identity before issuing a session', async () => {
+  const { hashPassword } = await import('../src/crypto.ts');
+  const patient = '77000000075', doctor = '77000000076';
+  const MYDOC_LOGINS = JSON.stringify([
+    { phone: patient, role: 'patient', clinicId: 'connected', id: 75, passwordHash: await hashPassword('patient-unit-test') },
+    { phone: doctor, role: 'doctor', clinicId: 'connected', id: 76, passwordHash: await hashPassword('doctor-unit-test') },
+  ]);
+  let calls = 0;
+  const { gateway, ready } = createGateway({ ...env, MYDOC_LOGINS }, {
+    liveOnly: true,
+    fetchImpl: async (url, init) => {
+      calls++;
+      assert.equal(init?.method, 'GET');
+      const u = new URL(String(url));
+      const isPatient = u.pathname.endsWith('/patients');
+      assert.equal(u.searchParams.get('id'), isPatient ? '75' : '76');
+      const data = isPatient ? [{ id: 75, phone: patient, fio: 'Patient' }] : [{ id: 76, username: doctor, fullname: 'Doctor' }];
+      return Response.json({ IsSuccess: true, Data: data });
+    },
+  });
+  await ready();
+  assert.deepEqual(gateway.meta().demoAccounts, []);
+  await assert.rejects(gateway.login(patient, 'patient-unit-test', 'doctor'), { status: 401 });
+  await assert.rejects(gateway.login(doctor, 'doctor-unit-test', 'patient'), { status: 401 });
+  await assert.rejects(gateway.login(patient, 'wrong', 'patient'), { status: 401 });
+  assert.equal(calls, 0);
+  const p = await gateway.authenticate((await gateway.login('+7 (700) 000-00-75', 'patient-unit-test', 'patient')).token);
+  const d = await gateway.authenticate((await gateway.login(doctor, 'doctor-unit-test', 'doctor')).token);
+  assert.deepEqual([p.role, p.name, p.links, p.kids], ['patient', 'Patient', { connected: 75 }, {}]);
+  assert.deepEqual([d.role, d.name, d.links], ['doctor', 'Doctor', { connected: 76 }]);
+  assert.equal(calls, 2);
+});
+
+test('a phone or username reassigned in MyDoc does not grant access through current or legacy endpoints', async () => {
+  const { hashPassword } = await import('../src/crypto.ts');
+  const passwordHash = await hashPassword('unit-test-only');
+  const phone = '77000000077';
+  const MYDOC_LOGINS = JSON.stringify(['doctor','patient'].map(role => ({ phone, role, clinicId: 'connected', id: 77, passwordHash })));
+  const { gateway, ready } = createGateway({ ...env, MYDOC_LOGINS }, {
+    liveOnly: true,
+    fetchImpl: async () => Response.json({ IsSuccess: true, Data: [
+      { id: 77, phone: '77000000078', username: '77000000078' }, { id: 78, phone, username: phone },
+    ] }),
+  });
+  await ready();
+  const denied = { code: 'binding_mismatch' };
+  await assert.rejects(gateway.login(phone, 'unit-test-only', 'patient'), denied);
+  await assert.rejects(gateway.login(phone, 'unit-test-only', 'doctor'), denied);
+  await assert.rejects(gateway.patientLogin(phone, 'unit-test-only'), denied);
+  await assert.rejects(gateway.doctorLogin(phone, 'unit-test-only'), denied);
+});

@@ -17,6 +17,8 @@
  *                    [{"phone":"77001234567","role":"doctor","password":"…","name":"…","links":{"clinic":436},
  *                      "email":"…","demo":true,"label":"…"}]
  *                    "demo": true also lists the login on the sign-in screen (test clinics only).
+ * MYDOC_LOGINS       Private clinic accounts. JSON array of {phone, role, passwordHash, clinicId, id}.
+ *                    The gateway rechecks the patient phone or staff username against this MyDoc ID.
  * DEMO_TRAFFIC       "0": demo clinics start with only the scripted visits (tests). Default: a lived-in schedule
  *                    with background patients, so the clinic dashboard has numbers to show.
  * GREEN_API_INSTANCE, GREEN_API_TOKEN       WhatsApp delivery of passwords and codes.
@@ -99,6 +101,7 @@ type ExtraAccount = {
   phone: string;
   role: 'patient' | 'doctor' | 'manager';
   password: string;
+  passwordHash?: string;
   name: string;
   links: Record<string, number>;
   email?: string;
@@ -221,6 +224,24 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
   const sender = opts.sender ?? (green ? (demo ? new AllowListSender(green, allow) : green) : new NoopSender());
 
   const extra = parseAccounts(env.ACCOUNTS).filter((a) => !opts.liveOnly || !a.demo);
+  const bindings = new Map<string, { clinicId: string; id: number }>();
+  if (opts.liveOnly && env.MYDOC_LOGINS) {
+    let entries;
+    try { entries = JSON.parse(env.MYDOC_LOGINS); } catch { throw new Error('Invalid MYDOC_LOGINS JSON'); }
+    if (!Array.isArray(entries)) throw new Error('MYDOC_LOGINS must be an array');
+    for (const item of entries) {
+      const phone = normPhone(item?.phone);
+      const { role, passwordHash, clinicId, id } = item ?? {};
+      if (!/^7\d{10}$/.test(phone) || !['doctor', 'patient'].includes(role) ||
+          !Number.isSafeInteger(id) || id < 1 || !clinics.some(c => c.id === clinicId) ||
+          typeof passwordHash !== 'string' || !/^pbkdf2\$[1-9]\d{4,5}\$[a-f0-9]{32}\$[a-f0-9]{64}$/.test(passwordHash) ||
+          extra.some(a => a.role === role && a.phone === phone)) {
+        throw new Error('Invalid or duplicate MYDOC_LOGINS account');
+      }
+      bindings.set(`${role}:${phone}`, { clinicId, id });
+      extra.push({ role, phone, passwordHash, password: '', name: '', links: { [clinicId]: id } });
+    }
+  }
   const demoClinicIds = new Set(clinics.filter((c) => c.api.mode === 'demo').map((c) => c.id));
   const demoAccounts = DEMO_ACCOUNTS.filter((a) => a.role === 'patient' || Object.keys(a.links).some((id) => demoClinicIds.has(id))).map((a) => ({
     role: a.role,
@@ -257,6 +278,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     // Tokens and outstanding OTPs issued in the mixed demo environment cannot authorize live access.
     secret: opts.liveOnly ? `live-only:v1:${secret}` : secret,
     liveLogins: opts.liveOnly ? new Set(extra.map((a) => `${a.role}:${a.phone}`)) : undefined,
+    bindings,
     demo,
     now,
     cancelMinHours: Number(env.CANCEL_MIN_HOURS ?? 2),
@@ -301,7 +323,7 @@ async function seedDemoAccounts(store: AccountStore, clinics: ClinicRuntime[]) {
   }
 }
 
-/** Logins from ACCOUNTS: created when missing; links, name and e-mail follow the configuration, the password stays. */
+/** Ordinary ACCOUNTS retain their passwords. Explicitly managed hashes follow the clinic's configuration. */
 async function seedExtraAccounts(store: AccountStore, clinics: ClinicRuntime[], list: ExtraAccount[]) {
   const known = new Set(clinics.map((c) => c.id));
   for (const a of list) {
@@ -309,10 +331,12 @@ async function seedExtraAccounts(store: AccountStore, clinics: ClinicRuntime[], 
     if (a.role !== 'patient' && !Object.keys(links).length) continue;
     const existing = await store.get(a.phone, a.role);
     if (existing) {
-      const same = JSON.stringify(existing.links) === JSON.stringify(links) && (existing.email ?? null) === (a.email ?? null) && existing.display_name === a.name;
-      if (!same) await store.put({ ...existing, links, email: a.email ?? null, display_name: a.name });
+      const password_hash = a.passwordHash ?? existing.password_hash;
+      const same = JSON.stringify(existing.links) === JSON.stringify(links) && (existing.email ?? null) === (a.email ?? null)
+        && existing.display_name === a.name && existing.password_hash === password_hash;
+      if (!same) await store.put({ ...existing, password_hash, links, email: a.email ?? null, display_name: a.name });
       continue;
     }
-    await store.put({ phone: a.phone, role: a.role, password_hash: await hashPassword(a.password), links, display_name: a.name, email: a.email ?? null });
+    await store.put({ phone: a.phone, role: a.role, password_hash: a.passwordHash ?? await hashPassword(a.password), links, display_name: a.name, email: a.email ?? null });
   }
 }
