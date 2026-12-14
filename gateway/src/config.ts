@@ -232,7 +232,7 @@ export function createGateway(env: Env, opts: GatewayOptions = {}) {
     for (const item of entries) {
       const phone = normPhone(item?.phone);
       const { role, passwordHash, clinicId, id } = item ?? {};
-      if (!/^7\d{10}$/.test(phone) || !['doctor', 'patient'].includes(role) ||
+      if (!/^7\d{10}$/.test(phone) || !['doctor', 'manager', 'patient'].includes(role) ||
           !Number.isSafeInteger(id) || id < 1 || !clinics.some(c => c.id === clinicId) ||
           typeof passwordHash !== 'string' || !/^pbkdf2\$[1-9]\d{4,5}\$[a-f0-9]{32}\$[a-f0-9]{64}$/.test(passwordHash) ||
           extra.some(a => a.role === role && a.phone === phone)) {

@@ -300,10 +300,10 @@ export class RealMyDoc implements MyDocApi {
     const rows = await this.list<RawSeeing>('/patientseeing', { ...q, status: 1, limit: 100 });
     return rows.filter((r) => r.status === 1);
   }
-  users(q: { id?: number; branch_id?: number }) {
+  users(q: { id?: number; branch_id?: number }, fresh = false) {
     // The live API calls this filter `branche_id` and rejects `branch_id` with HTTP 400.
     const { branch_id, ...rest } = q;
-    return this.list<RawUser>('/users', { ...rest, ...(branch_id === undefined ? {} : { branche_id: branch_id }), limit: 200 });
+    return this.list<RawUser>('/users', { ...rest, ...(branch_id === undefined ? {} : { branche_id: branch_id }), limit: 200 }, fresh);
   }
   async worktime(q: { branch_id?: number; doc_id?: number; day?: number }) {
     const rows = await this.list<RawWorktime>('/worktime', { ...q, limit: 100 });

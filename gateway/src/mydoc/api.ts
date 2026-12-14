@@ -221,7 +221,7 @@ export interface MyDocApi {
   moveAppointment(id: number, body: MoveAppointmentBody): Promise<RawMovedAppointment>;
   journal(q: { id?: number; patient_id?: number; master_id?: number; branch_id?: number; day?: string; rec_status?: number }, fresh?: boolean): Promise<RawJournal[]>;
   patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }): Promise<RawSeeing[]>;
-  users(q: { id?: number; branch_id?: number }): Promise<RawUser[]>;
+  users(q: { id?: number; branch_id?: number }, fresh?: boolean): Promise<RawUser[]>;
   worktime(q: { branch_id?: number; doc_id?: number; day?: number }): Promise<RawWorktime[]>;
   countries(): Promise<RawCountry[]>;
   patientSources(): Promise<RawSource[]>;

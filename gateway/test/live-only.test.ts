@@ -117,3 +117,26 @@ test('a phone or username reassigned in MyDoc does not grant access through curr
   await assert.rejects(gateway.patientLogin(phone, 'unit-test-only'), denied);
   await assert.rejects(gateway.doctorLogin(phone, 'unit-test-only'), denied);
 });
+
+test('a manager login is bound to a real MyDoc staff record and takes its name from MyDoc', async () => {
+  const { hashPassword } = await import('../src/crypto.ts');
+  const phone = '77000000079';
+  const MYDOC_LOGINS = JSON.stringify([{ phone, role: 'manager', clinicId: 'connected', id: 79, passwordHash: await hashPassword('manager-unit-test') }]);
+  let owner = phone;
+  const { gateway, ready } = createGateway({ ...env, MYDOC_LOGINS }, {
+    liveOnly: true,
+    fetchImpl: async (url) => {
+      assert.equal(new URL(String(url)).searchParams.get('id'), '79');
+      return Response.json({ IsSuccess: true, Data: [{ id: 79, username: owner, fullname: 'Администратор' }] });
+    },
+  });
+  await ready();
+  await assert.rejects(gateway.login(phone, 'manager-unit-test', 'doctor'), { status: 401 });
+  for (const s of [await gateway.login(phone, 'manager-unit-test', 'manager'), await gateway.managerLogin(phone, 'manager-unit-test')]) {
+    const m = await gateway.authenticate(s.token);
+    assert.deepEqual([m.role, m.name, m.links], ['manager', 'Администратор', { connected: 79 }]);
+  }
+  owner = '77000000080';
+  await assert.rejects(gateway.login(phone, 'manager-unit-test', 'manager'), { code: 'binding_mismatch' });
+  await assert.rejects(gateway.managerLogin(phone, 'manager-unit-test'), { code: 'binding_mismatch' });
+});

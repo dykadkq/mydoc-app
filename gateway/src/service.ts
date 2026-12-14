@@ -716,11 +716,13 @@ export class Gateway {
     const bound = this.deps.bindings?.get(`${a.role}:${a.phone}`);
     if (bound) {
       const { clinicId, id } = bound;
-      if (a.role !== 'doctor' || a.links[clinicId] !== id) throw this.bindingError();
-      const users = await this.clinic(clinicId).api.users({ id });
+      if ((a.role !== 'doctor' && a.role !== 'manager') || a.links[clinicId] !== id) throw this.bindingError();
+      // Straight from MyDoc, bypassing the cache: a phone reassigned there closes the login at once.
+      const users = await this.clinic(clinicId).api.users({ id }, true);
       const user = users.find(u => u.id === id && normPhone(u.username) === a.phone);
       if (!user) throw this.bindingError();
-      return this.issue('doctor', a.phone, user.fullname, { [clinicId]: id }, how);
+      // The name comes from MyDoc, never from the app's own records.
+      return this.issue(a.role, a.phone, user.fullname, { [clinicId]: id }, how);
     }
     return this.issue(a.role, a.phone, a.display_name ?? (a.role === 'manager' ? 'Руководитель' : 'Врач'), a.links, how);
   }
@@ -900,7 +902,7 @@ export class Gateway {
     }
     if (!Object.keys(acc.links).length) throw new HttpError(403, 'Нет доступа ни к одной клинике.', 'no_access');
     await this.clearFails(key);
-    return this.issue('manager', phone, acc.display_name ?? 'Руководитель', acc.links, 'password');
+    return this.staffSession(acc, 'password');
   }
 
   /**

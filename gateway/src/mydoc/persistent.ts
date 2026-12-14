@@ -184,7 +184,8 @@ export class PersistentDemoMyDoc implements MyDocApi {
   patientSeeing(q: { id?: number; patient_id?: number; user_id?: number; branch_id?: number }): Promise<RawSeeing[]> {
     return this.read((m) => m.patientSeeing(q));
   }
-  users(q: { id?: number; branch_id?: number }): Promise<RawUser[]> {
+  async users(q: { id?: number; branch_id?: number }, fresh = false): Promise<RawUser[]> {
+    if (fresh) return (await this.current()).mock.users(q);
     return this.read((m) => m.users(q));
   }
   worktime(q: { branch_id?: number; doc_id?: number; day?: number }): Promise<RawWorktime[]> {

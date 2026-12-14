@@ -5,8 +5,11 @@
  * with --cloud, into the Supabase function secrets through a one-line env file that is deleted right after.
  * The passwords never leave this terminal and are never printed.
  *
- *   node scripts/set-mydoc-logins.mjs            local .env only
- *   node scripts/set-mydoc-logins.mjs --cloud    local .env and Supabase secrets
+ * A login that already has a hash keeps it: only new logins are asked for. --all asks for every password again.
+ *
+ *   node scripts/set-mydoc-logins.mjs                  local .env only
+ *   node scripts/set-mydoc-logins.mjs --cloud          local .env and Supabase secrets
+ *   node scripts/set-mydoc-logins.mjs --all --cloud    every password anew
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,6 +27,7 @@ const PROJECT = 'gxaucmtgdtmsrueyeqyx';
 const LOGINS = [
   { phone: '77761889257', role: 'patient', clinicId: 'mydoc-test', id: 104031, label: 'пациент, карточка 104031 (филиал MD)' },
   { phone: '79991234561', role: 'doctor', clinicId: 'mydoc-test', id: 435, label: 'врач Аладинский Вячеслав (id 435)' },
+  { phone: '79991234567', role: 'manager', clinicId: 'mydoc-test', id: 366, label: 'руководитель, «Администратор» в MyDoc (id 366)' },
 ];
 
 /**
@@ -60,8 +64,20 @@ function askHidden(question) {
   });
 }
 
+const previous = (() => {
+  const raw = readFileSync(ENV, 'utf8').split('\n').find((x) => x.startsWith('MYDOC_LOGINS='));
+  try { return raw ? JSON.parse(raw.slice('MYDOC_LOGINS='.length)) : []; } catch { return []; }
+})();
+const askAll = process.argv.includes('--all');
+
 const entries = [];
 for (const l of LOGINS) {
+  const kept = !askAll && previous.find((p) => p.phone === l.phone && p.role === l.role && p.clinicId === l.clinicId && p.id === l.id);
+  if (kept?.passwordHash) {
+    console.log(`Пароль для +${l.phone} (${l.label}) уже задан, оставляю.`);
+    entries.push({ phone: l.phone, role: l.role, clinicId: l.clinicId, id: l.id, passwordHash: kept.passwordHash });
+    continue;
+  }
   const pw = await askHidden(`Пароль для входа +${l.phone} (${l.label}): `);
   if (!pw || pw.length < 6) {
     console.error('Пароль не задан или короче 6 символов. Ничего не записано.');
