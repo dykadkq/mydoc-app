@@ -24,8 +24,7 @@ try {
 } catch (e) {
   // A broken configuration (for example malformed CLINICS) answers with a clear error instead of crashing every request.
   console.error('Gateway configuration error', e);
-  const message = e instanceof Error ? e.message : String(e);
-  handler = async () => json({ error: { code: 'misconfigured', message: `Шлюз не настроен: ${message}` } }, 500);
+  handler = async () => json({ error: { code: 'misconfigured', message: 'Шлюз не настроен. Обратитесь к администратору.' } }, 500);
 }
 
 deno.serve((req) => handler(req));

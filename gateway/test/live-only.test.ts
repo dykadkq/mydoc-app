@@ -202,8 +202,8 @@ test('the app start warms the clinic logins once in 10 minutes, and their screen
     },
   });
   await ready();
-  assert.deepEqual(gateway.warmClinics(), { started: true });
-  assert.deepEqual(gateway.warmClinics(), { started: false }, 'throttled');
+  assert.deepEqual(await gateway.warmClinics(), { started: true });
+  assert.deepEqual(await gateway.warmClinics(), { started: false }, 'throttled');
   await Promise.all(jobs);
   assert.deepEqual(audit.rows.map((r) => r.action), [], 'warming leaves nothing in the audit log');
   const handle = (await import('../src/app.ts')).createHandler(gateway, ready);

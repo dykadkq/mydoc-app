@@ -41,7 +41,7 @@ import { dayPulse, weekPulse } from './pulse.ts';
 import type { People } from './pulse.ts';
 import { TEMPLATES, buildDetails, findTemplate } from './templates.ts';
 import { phpUnserialize } from './mydoc/php.ts';
-import { hashPassword, maskPhone, normPhone, randomDigits, randomPassword, sha256Hex, signToken, verifyPassword, verifyToken } from './crypto.ts';
+import { hashPassword, maskPhone, normPhone, randomDigits, randomPassword, safeEqual, sha256Hex, signToken, verifyPassword, verifyToken } from './crypto.ts';
 import { addDays, ageOn, hhmmToSec, isDate, isTime, localDayStartTs, nowLocalSec, toRuDate, todayLocal, tsToLocalDate, tsToLocalTime } from './time.ts';
 
 /** How to reach a branch. MyDoc does not keep this, so it comes from the gateway's clinic settings. */
@@ -443,8 +443,16 @@ export class Gateway {
    * (MYDOC_LOGINS) open first. Shared answers (branches, staff, the day's journal) serve everyone else too.
    * At most once in 10 minutes: answers stay usable after that and refresh as they are read.
    */
-  warmClinics() {
+  async warmClinics() {
     if (!this.deps.background || !this.deps.bindings?.size || this.now - this.lastClinicWarm < 10 * 60_000) return { started: false };
+    // Share the 10-minute throttle across all cloud isolates via rate_limits; fail closed on storage errors.
+    const claimed = await this.deps.limits
+      .claim(await this.limitKey('clinic-warm'), this.now + 10 * 60_000, this.now)
+      .catch(() => false);
+    if (!claimed) {
+      this.lastClinicWarm = this.now;
+      return { started: false };
+    }
     this.lastClinicWarm = this.now;
     const sessions = [...this.deps.bindings].map(([key, b]) => {
       const [role, phone] = key.split(':') as [Role, string];
@@ -498,18 +506,25 @@ export class Gateway {
     }
   }
 
-  /** Five failures in a row lock the login for ten minutes, in every isolate at once. */
+  /** Five failures in a row lock the login for ten minutes, atomically across isolates. */
   private async registerFail(key: string) {
     const k = await this.limitKey(key);
-    const f = (await this.deps.limits.get(k)) ?? { count: 0, until: 0 };
-    f.count++;
-    if (f.count >= MAX_LOGIN_FAILS) {
-      f.until = this.now + LOCK_MS;
-      f.count = 0;
-      const who = key.slice(key.indexOf(':') + 1);
-      await this.audit({ role: 'unknown', phone: who, name: '' }, 'login_locked', null, null, {});
+    for (let attempt = 0; attempt < MAX_LOGIN_FAILS; attempt++) {
+      const existing = await this.deps.limits.get(k);
+      if (existing && existing.until > this.now) return;
+      const count = (existing?.count ?? 0) + 1;
+      const locked = count >= MAX_LOGIN_FAILS;
+      const next = locked ? { count: 0, until: this.now + LOCK_MS } : { count, until: existing?.until ?? 0 };
+      if (await this.deps.limits.compareAndSwap(k, existing, next)) {
+        if (locked) {
+          const who = key.slice(key.indexOf(':') + 1);
+          const tag = `hash:${(await sha256Hex(`${who}:${this.deps.secret}`)).slice(0, 12)}`;
+          await this.audit({ role: 'unknown', phone: tag, name: '' }, 'login_locked', null, null, {});
+        }
+        return;
+      }
     }
-    await this.deps.limits.put(k, f);
+    throw new HttpError(429, 'Слишком много одновременных попыток. Попробуйте ещё раз.', 'locked');
   }
 
   private async clearFails(key: string) {
@@ -518,11 +533,12 @@ export class Gateway {
 
   private async throttleSend(key: string) {
     const k = await this.limitKey(key);
-    const f = await this.deps.limits.get(k);
-    if (f && f.until > this.now) {
-      throw new HttpError(429, `Повторная отправка через ${Math.ceil((f.until - this.now) / 1000)} с.`, 'too_soon');
+    const now = this.now;
+    if (!(await this.deps.limits.claim(k, now + RESEND_MS, now))) {
+      const f = await this.deps.limits.get(k);
+      const seconds = Math.max(1, Math.ceil(((f?.until ?? now + RESEND_MS) - now) / 1000));
+      throw new HttpError(429, `Повторная отправка через ${seconds} с.`, 'too_soon');
     }
-    await this.deps.limits.put(k, { count: 0, until: this.now + RESEND_MS });
   }
 
   /** Never breaks the action itself: a lost audit row is logged to the console instead. */
@@ -876,12 +892,13 @@ export class Gateway {
     const l = this.parseLogin(rawLogin);
     const as = this.asRole(rawAs);
     const staff = await this.staffByLogin(l);
-    // «Я врач» with a number no clinic has as a doctor: say so now rather than send a code that leads nowhere.
+    const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
+    // «Я врач» with a number no clinic has as a doctor: in demo mode tell them at once; in live mode avoid staff enumeration.
     if ((as === 'doctor' || as === 'manager') && !staff.some((a) => a.role === as && Object.keys(a.links).length)) {
+      if (!this.deps.demo) return answer;
       throw new HttpError(404, as === 'doctor' ? 'Этот номер не найден среди врачей клиник MyDoc. Пациенту нужен «Вход в кабинет».' : 'Этот номер не найден среди руководителей клиник MyDoc.', 'not_staff');
     }
     const phone = l.phone ?? staff[0]?.phone;
-    const answer: { sent: boolean; channel: string; demoCode?: string } = { sent: true, channel: this.deps.sender.channel };
     if (!phone) return answer;
     await this.throttleSend(`otp:${phone}`);
     await this.hourlyCodes(phone);
@@ -903,20 +920,23 @@ export class Gateway {
     await this.deps.limits.put(k, { count: w.count + 1, until: w.until });
   }
 
-  /** Checks a WhatsApp code; five wrong tries burn it. */
+  /** Checks a WhatsApp code atomically; five wrong tries burn it. */
   private async checkCode(phone: string, rawCode: unknown) {
     const code = String(rawCode ?? '').replace(/\D/g, '');
     const otp = await this.deps.store.getOtp(phone);
     if (!otp || otp.expires_at < this.now) throw new HttpError(401, 'Код истёк. Запросите новый.', 'code_expired');
     if (otp.attempts >= 5) {
-      await this.deps.store.deleteOtp(phone);
+      await this.deps.store.updateOtp(otp, 'consume');
       throw new HttpError(429, 'Слишком много попыток. Запросите новый код.', 'locked');
     }
-    if (otp.code_hash !== (await sha256Hex(`${phone}:${code}:${this.deps.secret}`))) {
-      await this.deps.store.putOtp({ ...otp, attempts: otp.attempts + 1 });
-      throw new HttpError(401, 'Неверный код.', 'bad_code');
+    const enc = new TextEncoder();
+    const expected = await sha256Hex(`${phone}:${code}:${this.deps.secret}`);
+    const valid = safeEqual(enc.encode(otp.code_hash), enc.encode(expected));
+    const action = valid || otp.attempts + 1 >= 5 ? 'consume' : 'increment';
+    if (!(await this.deps.store.updateOtp(otp, action))) {
+      throw new HttpError(429, 'Слишком много одновременных попыток. Попробуйте ещё раз.', 'locked');
     }
-    await this.deps.store.deleteOtp(phone);
+    if (!valid) throw new HttpError(401, 'Неверный код.', 'bad_code');
   }
 
   /** The code proves the phone; the role is the most senior account of it (a doctor can switch to patient later). */
@@ -2504,7 +2524,7 @@ export class Gateway {
    */
   async screeningShare(s: Session, b: { key: unknown; memberIds: unknown; withReason: unknown }) {
     this.patientOnly(s);
-    const ids = Array.isArray(b.memberIds) ? b.memberIds.filter((x): x is number => Number.isSafeInteger(x)) : [];
+    const ids = [...new Set(Array.isArray(b.memberIds) ? b.memberIds.filter((x): x is number => Number.isSafeInteger(x)) : [])];
     if (!ids.length || ids.length > 10) throw new HttpError(422, 'Выберите, кому отправить рекомендацию.', 'validation');
     const rec = (await this.screeningRecs(s)).find((r) => r.key === b.key);
     if (!rec) throw new HttpError(404, 'Рекомендация не найдена.', 'not_found');
@@ -2525,15 +2545,24 @@ export class Gateway {
         continue;
       }
       await this.throttleSend(`screening-to:${phone}`);
+      // Insert first so the unique constraint blocks duplicate WhatsApp sends from concurrent requests too.
+      try {
+        await this.deps.screening.add({
+          from_phone: s.phone, from_name: shortFio(s.name), to_phone: phone, rec_key: rec.key, tests: rec.rule.tests, search: rec.rule.search,
+          reason, created_at: new Date(this.now).toISOString(), dismissed_at: null,
+        });
+      } catch (e) {
+        if (/409|23505|duplicate/i.test(String(e))) {
+          results.push({ memberId: r.id!, name: shortFio(r.member_name), status: 'already' });
+          continue;
+        }
+        throw e;
+      }
       const text =
         `MyDoc: ${shortFio(s.name)} советует вам пройти обследование: ${rec.rule.tests.join(', ')}.` +
         (reason ? ` Причина: ${reason}.` : '') +
         ' Записаться можно в приложении MyDoc.';
       await this.deps.sender.send(phone, text).catch(() => false);
-      await this.deps.screening.add({
-        from_phone: s.phone, from_name: shortFio(s.name), to_phone: phone, rec_key: rec.key, tests: rec.rule.tests, search: rec.rule.search,
-        reason, created_at: new Date(this.now).toISOString(), dismissed_at: null,
-      });
       results.push({ memberId: r.id!, name: shortFio(r.member_name), status: 'sent' });
     }
     await this.deps.limits.put(k, { count: w.count + results.filter((x) => x.status === 'sent').length, until: w.until });

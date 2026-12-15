@@ -29,7 +29,8 @@ export interface AccountStore {
   put(a: Account): Promise<void>;
   putOtp(o: OtpRow): Promise<void>;
   getOtp(phone: string): Promise<OtpRow | null>;
-  deleteOtp(phone: string): Promise<void>;
+  /** Only mutate the exact code version that was verified, even across gateway instances. */
+  updateOtp(expected: OtpRow, action: 'consume' | 'increment'): Promise<boolean>;
 }
 
 export class MemoryStore implements AccountStore {
@@ -54,8 +55,12 @@ export class MemoryStore implements AccountStore {
     const o = this.otps.get(phone);
     return o ? { ...o } : null;
   }
-  async deleteOtp(phone: string) {
-    this.otps.delete(phone);
+  async updateOtp(expected: OtpRow, action: 'consume' | 'increment') {
+    const row = this.otps.get(expected.phone);
+    if (!row || row.attempts !== expected.attempts || row.expires_at !== expected.expires_at || row.code_hash !== expected.code_hash) return false;
+    if (action === 'consume') this.otps.delete(expected.phone);
+    else row.attempts++;
+    return true;
   }
 }
 
@@ -103,7 +108,21 @@ export class SupabaseStore implements AccountStore {
     const r = rows[0];
     return r ? { phone: r.phone, code_hash: r.code_hash, expires_at: Date.parse(r.expires_at), attempts: r.attempts } : null;
   }
-  async deleteOtp(phone: string) {
-    await this.db.call('DELETE', `/app_otp?phone=eq.${encodeURIComponent(phone)}`, undefined, 'return=minimal');
+  async updateOtp(expected: OtpRow, action: 'consume' | 'increment') {
+    const filter = new URLSearchParams({
+      phone: 'eq.' + expected.phone,
+      attempts: 'eq.' + expected.attempts,
+      expires_at: 'eq.' + new Date(expected.expires_at).toISOString(),
+      code_hash: 'eq.' + expected.code_hash,
+      select: 'attempts',
+    });
+    const consume = action === 'consume';
+    const rows = (await this.db.call(
+      consume ? 'DELETE' : 'PATCH',
+      '/app_otp?' + filter,
+      consume ? undefined : { attempts: expected.attempts + 1 },
+      'return=representation',
+    )) as unknown[];
+    return rows.length === 1;
   }
 }

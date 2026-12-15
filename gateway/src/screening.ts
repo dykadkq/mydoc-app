@@ -120,6 +120,9 @@ export class MemoryScreening implements ScreeningStore {
     return this.rows.filter((r) => r.to_phone === toPhone).map((r) => structuredClone(r));
   }
   async add(r: InviteRow) {
+    if (this.rows.some((x) => x.from_phone === r.from_phone && x.to_phone === r.to_phone && x.rec_key === r.rec_key)) {
+      throw new Error('Supabase POST /screening_invites: HTTP 409 23505 duplicate key');
+    }
     const row = { ...structuredClone(r), id: ++this.id };
     this.rows.push(row);
     return structuredClone(row);

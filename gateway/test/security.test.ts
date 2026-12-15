@@ -105,3 +105,95 @@ test('legacy doctor codes and patient passwords share the hourly cap with sign-i
   }
   assert.equal(pw[5], 429, JSON.stringify(pw));
 });
+
+test('login_locked audit row hashes the identifier instead of storing raw phone numbers', async () => {
+  const audit = new MemoryAudit();
+  const { call } = setup({}, undefined, { audit });
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await call('POST', '/auth/login', { body: { login: '77000000001', password: 'wrong' } })).status, 401);
+  }
+  const locked = audit.rows.find((r) => r.action === 'login_locked');
+  assert.ok(locked, 'lockout audited');
+  assert.match(locked.actor_phone, /^hash:[0-9a-f]{12}$/);
+  assert.ok(!locked.actor_phone.includes('77000000001'));
+});
+
+test('streamed body over 128 KB without Content-Length is rejected and security headers are set', async () => {
+  const { createGateway } = await import('../src/config.ts');
+  const { createHandler } = await import('../src/app.ts');
+  const { gateway, ready } = createGateway({}, { now: () => NOW });
+  const handle = createHandler(gateway, ready);
+  const ok = await handle(new Request('http://t/api/health'));
+  assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(ok.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(ok.headers.get('x-frame-options'), 'DENY');
+  const chunk = new TextEncoder().encode('a'.repeat(40 * 1024));
+  const stream = new ReadableStream({
+    start(ctrl) {
+      for (let i = 0; i < 5; i++) ctrl.enqueue(chunk);
+      ctrl.close();
+    },
+  });
+  const res = await handle(new Request('http://t/api/auth/code', { method: 'POST', body: stream, duplex: 'half' } as RequestInit));
+  assert.equal(res.status, 413);
+});
+
+test('warmClinics throttle is shared across isolates and live mode does not enumerate staff on /auth/code', async () => {
+  const { createGateway } = await import('../src/config.ts');
+  const { hashPassword } = await import('../src/crypto.ts');
+  const limits = new MemoryLimits();
+  const MYDOC_LOGINS = JSON.stringify([
+    { phone: '77000000083', role: 'doctor', clinicId: 'connected', id: 83, passwordHash: await hashPassword('warm-unit-test') },
+  ]);
+  const env = { CLINICS: JSON.stringify([{ id: 'connected', name: 'MyDoc', token: 'unit-test' }]), SESSION_SECRET: 'only-for-the-local-unit-tests', MYDOC_LOGINS };
+  const opts = {
+    liveOnly: true,
+    limits,
+    now: () => NOW,
+    background: () => undefined,
+    fetchImpl: async () => Response.json({ IsSuccess: true, Data: [] }),
+  };
+  const a = createGateway(env, opts);
+  const b = createGateway(env, opts);
+  await a.ready();
+  await b.ready();
+  assert.deepEqual(await a.gateway.warmClinics(), { started: true });
+  assert.deepEqual(await b.gateway.warmClinics(), { started: false }, 'shared limit blocks a cold isolate');
+  const res = await a.gateway.requestCode('77001112233', 'doctor');
+  assert.deepEqual(res, { sent: true, channel: 'none' });
+});
+
+test('concurrent OTP guesses share atomic attempt accounting', async () => {
+  const { call } = setup();
+  const login = '77000000004';
+  const { body } = await call('POST', '/auth/code', { body: { login } });
+  const code = body.demoCode === '000000' ? '111111' : '000000';
+  const guess = () => call('POST', '/auth/code/verify', { body: { login, code } });
+  const results = await Promise.all([guess(), guess()]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [401, 429]);
+});
+
+test('two simultaneous requests can send and redeem a code only once', async () => {
+  const { call } = setup();
+  const login = '77000000004';
+  const send = () => call('POST', '/auth/code', { body: { login } });
+  const sent = await Promise.all([send(), send()]);
+  assert.deepEqual(sent.map((r) => r.status).sort(), [200, 429]);
+  const code = sent.find((r) => r.status === 200)!.body.demoCode;
+  assert.match(code, /^\d{6}$/);
+  const verify = () => call('POST', '/auth/code/verify', { body: { login, code } });
+  const results = await Promise.all([verify(), verify()]);
+  assert.equal(results.filter((r) => r.status === 200).length, 1);
+  assert.ok([401, 429].includes(results.find((r) => r.status !== 200)!.status));
+});
+
+test('an earlier code verification cannot remove or increment a replacement code', async () => {
+  const store = new MemoryStore();
+  const old = { phone: '77000000004', code_hash: 'previous', expires_at: NOW + 60000, attempts: 0 };
+  const fresh = { ...old, code_hash: 'replacement', expires_at: NOW + 120000 };
+  await store.putOtp(old);
+  await store.putOtp(fresh);
+  assert.equal(await store.updateOtp(old, 'increment'), false);
+  assert.equal(await store.updateOtp(old, 'consume'), false);
+  assert.deepEqual(await store.getOtp(old.phone), fresh);
+});

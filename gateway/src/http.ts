@@ -19,10 +19,16 @@ export const CORS_HEADERS: Record<string, string> = {
   'access-control-max-age': '86400',
 };
 
+export const SECURITY_HEADERS: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+};
+
 export function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS, ...CORS_HEADERS },
   });
 }
 
@@ -39,12 +45,43 @@ export type Body = Record<string, unknown>;
 /** No request of the app comes near this: a protocol or a chat message is a few kilobytes. */
 export const MAX_BODY_BYTES = 128 * 1024;
 
+async function readLimitedText(req: Request, maxBytes: number): Promise<string> {
+  if (!req.body) {
+    const text = await req.text();
+    if (new TextEncoder().encode(text).length > maxBytes) throw new HttpError(413, 'Слишком большой запрос.', 'too_large');
+    return text;
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new HttpError(413, 'Слишком большой запрос.', 'too_large');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 export async function readJson(req: Request): Promise<Body> {
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > MAX_BODY_BYTES) throw new HttpError(413, 'Слишком большой запрос.', 'too_large');
-  const text = await req.text();
-  // The header may be missing or wrong: the length that counts is the one read.
-  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw new HttpError(413, 'Слишком большой запрос.', 'too_large');
+  // Stream with a hard byte cap so chunked or lying Content-Length headers cannot exhaust worker memory.
+  const text = await readLimitedText(req, MAX_BODY_BYTES);
   if (!text) return {};
   try {
     const v = JSON.parse(text);

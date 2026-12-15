@@ -98,3 +98,13 @@ test('only consenting relatives, only by the patient herself', async () => {
   const guest = (await call('POST', '/auth/guest')).body.token;
   assert.deepEqual((await call('GET', '/patient/screening', { token: guest })).body, { recommendations: [], relatives: [] });
 });
+
+test('duplicate memberIds in screeningShare send only one WhatsApp message', async () => {
+  const { call, sender, aliya, motherId } = await scene();
+  const rec = (await call('GET', '/patient/screening', { token: aliya })).body.recommendations[0];
+  const before = sender.sent.length;
+  const shared = await call('POST', '/patient/screening/share', { token: aliya, body: { key: rec.key, memberIds: [motherId, motherId], withReason: false } });
+  assert.equal(shared.status, 200);
+  assert.equal(shared.body.results.length, 1);
+  assert.equal(sender.sent.slice(before).filter((m) => m.phone === MOTHER).length, 1);
+});
